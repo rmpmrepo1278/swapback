@@ -14,16 +14,8 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-light.gif">
-    <img src="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-dark.gif" alt="Terminal: pip install swapback, then swapback demo. The app sends a made-up name, email and phone; the model receives PERSON_1, EMAIL_1 and PHONE_1 placeholders; the app gets the original values back. PASS." width="720">
-  </picture>
-</p>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-fake-data.gif" alt="Animated walkthrough, about 80 seconds, made-up data. A request goes out with placeholders and comes back restored. A web_fetch tool call keeps its placeholder, so the email address cannot leave in a URL. An allowed send_email call gets the real address." width="760"><br>
-  <sub>About 80 seconds, made-up data: the model sees placeholders, a <code>web_fetch</code> call keeps its placeholder, an allowed <code>send_email</code> gets the real value. Same output as <code>swapback demo</code>.</sub>
+  <img src="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-fake-data.gif" alt="Animated walkthrough, about 40 seconds, made-up data. A request goes out with placeholders and comes back restored. A web_fetch tool call keeps its placeholder, so the email address cannot leave in a URL. An allowed send_email call gets the real address." width="760"><br>
+  <sub>About 40 seconds, made-up data: the model sees placeholders, a <code>web_fetch</code> call keeps its placeholder, an allowed <code>send_email</code> gets the real value. Same output as <code>swapback demo</code>.</sub>
 </p>
 
 > **Use it when** the sensitive data is a list you can write down (family, clients, contacts, IDs) and you run agents
