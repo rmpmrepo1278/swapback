@@ -53,6 +53,9 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
 - **[OpenCode](https://opencode.ai)**: verified end to end (1.19.6): a live run through the proxy against the
   built-in mock upstream (of 779 upstream requests, none contained a listed value; replies restored byte-exact,
   streamed) and one live free-tier model call. `swapback setup opencode` writes the provider block.
+- **[Claude Code](https://code.claude.com)**: verified end to end (2.1.337) through the proxy against live
+  free-tier models in Anthropic Messages mode, values restored byte-exact. `swapback setup claude-code`
+  writes the `.claude/settings.json` env block.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
   every day, on real email and calendar traffic.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM

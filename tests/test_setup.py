@@ -83,3 +83,38 @@ def test_setup_global_refuses_jsonc_with_comments(tmp_path, capsys):
 def test_setup_unknown_harness(capsys):
     assert setup_harness("codex", d="/nonexistent") == 2
     assert "no verified setup" in capsys.readouterr().err
+
+
+def test_setup_claude_code_project(tmp_path):
+    rc = setup_harness("claude-code", d=str(tmp_path))
+    assert rc == 0
+    cfg = json.loads(_read(tmp_path / ".claude" / "settings.json"))
+    assert cfg["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8787"
+    assert "ANTHROPIC_AUTH_TOKEN" not in _read(tmp_path / ".claude" / "settings.json")
+    assert (tmp_path / "swapback.yaml").exists() and (tmp_path / "known.yaml").exists()
+
+
+def test_setup_claude_code_merges_existing_settings(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(
+        '{"permissions": {"allow": ["Bash(ls)"]}, "env": {"KEEP_ME": "1"}}\n', encoding="utf-8")
+    rc = setup_harness("claude-code", d=str(tmp_path), port=8899)
+    assert rc == 0
+    cfg = json.loads(_read(tmp_path / ".claude" / "settings.json"))
+    assert cfg["permissions"] == {"allow": ["Bash(ls)"]}
+    assert cfg["env"]["KEEP_ME"] == "1"
+    assert cfg["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8899"
+    assert list((tmp_path / ".claude").glob("settings.json.bak-*"))
+
+
+def test_setup_claude_code_global(tmp_path):
+    gdir = tmp_path / "homeclaude"
+    rc = setup_harness("claude-code", global_=True, global_config_dir=str(gdir))
+    assert rc == 0
+    cfg = json.loads(_read(gdir / "settings.json"))
+    assert cfg["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8787"
+
+
+def test_setup_codex_still_refused(capsys):
+    assert setup_harness("codex", d="/nonexistent") == 2
+    assert "no verified setup" in capsys.readouterr().err

@@ -3023,7 +3023,7 @@ def init_files(d=".", force=False):
     return 0
 
 
-_SETUP_HARNESSES = ("opencode",)                    # a harness joins only after an end-to-end run through the proxy
+_SETUP_HARNESSES = ("claude-code", "opencode")      # a harness joins only after an end-to-end run through the proxy
 
 
 def _write_0600(path, text):
@@ -3049,64 +3049,102 @@ def _opencode_provider_block(port):
     }
 
 
+def _claude_code_settings(port):
+    return {"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % port,
+                    "ANTHROPIC_MODEL": "your-model",
+                    "ANTHROPIC_SMALL_FAST_MODEL": "your-model"}}
+
+
+def _starter_files(d, upstream, done):
+    if not os.path.exists(os.path.join(d, "swapback.yaml")):
+        init_files(d)
+        done["starter files"] = "swapback.yaml + known.yaml written (edit known.yaml before starting the proxy)"
+        if upstream:
+            p = os.path.join(d, "swapback.yaml")
+            with open(p, encoding="utf-8") as f:
+                txt = f.read()
+            txt = re.sub(r"(?m)^upstream:.*$", "upstream: %s" % upstream, txt, count=1)
+            _write_0600(p, txt)
+
+
 def setup_harness(harness, d=".", port=8787, upstream=None, global_=False, force=False, global_config_dir=None):
     """Write the provider config that points a coding agent at the local swapback proxy. Project-local by default;
     with global_ it merges into the global config of the harness instead (existing settings kept, a .bak copy made
-    first). Prints what it did (paths and next steps, never a value); returns an exit code."""
+    first). API keys are never written to a file: the printed next steps say what to export. Prints what it did
+    (paths and next steps, never a value); returns an exit code."""
     if harness not in _SETUP_HARNESSES:
         print("swapback: error: no verified setup for %r yet (verified: %s)" % (harness, ", ".join(_SETUP_HARNESSES)),
               file=sys.stderr)
         return 2
     done = {}
-    if global_:
-        gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".config", "opencode")
+    if harness == "claude-code":
+        if global_:
+            gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".claude")
+        else:
+            _starter_files(d, upstream, done)
+            gdir = os.path.join(d, ".claude")
         os.makedirs(gdir, exist_ok=True)
-        target = os.path.join(gdir, "opencode.jsonc")
+        target = os.path.join(gdir, "settings.json")
         if os.path.exists(target):
             with open(target, encoding="utf-8") as f:
                 raw = f.read()
             try:
                 cur = json.loads(raw) if raw.strip() else {}
             except ValueError:
-                print("swapback: error: %s is not plain JSON (comments or trailing commas); add the provider block "
-                      "by hand, leaving the file untouched" % target, file=sys.stderr)
+                print("swapback: error: %s is not plain JSON; edit it by hand, leaving the file untouched" % target,
+                      file=sys.stderr)
                 return 2
             _backup_copy(target)
-            cur.setdefault("provider", {})["swapback"] = _opencode_provider_block(port)
-            cur.setdefault("$schema", "https://opencode.ai/config.json")
-            cur.setdefault("model", "swapback/your-model")
+            cur.setdefault("env", {}).update(_claude_code_settings(port)["env"])
             _write_0600(target, json.dumps(cur, indent=2) + "\n")
-            done[target] = "merged provider 'swapback' (existing settings kept, .bak copy made)"
+            done[target] = "merged env (existing settings kept, .bak copy made)"
         else:
-            _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
-                                            "provider": {"swapback": _opencode_provider_block(port)},
-                                            "model": "swapback/your-model"}, indent=2) + "\n")
+            _write_0600(target, json.dumps(_claude_code_settings(port), indent=2) + "\n")
             done[target] = "written"
+        nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
+               "start the proxy: swapback-proxy",
+               "export ANTHROPIC_AUTH_TOKEN=<your provider key> (setup never writes keys), then run: claude"]
     else:
-        os.makedirs(d, exist_ok=True)
-        if not os.path.exists(os.path.join(d, "swapback.yaml")):
-            init_files(d)
-            done["starter files"] = "swapback.yaml + known.yaml written (edit known.yaml before starting the proxy)"
-            if upstream:
-                p = os.path.join(d, "swapback.yaml")
-                with open(p, encoding="utf-8") as f:
-                    txt = f.read()
-                txt = re.sub(r"(?m)^upstream:.*$", "upstream: %s" % upstream, txt, count=1)
-                _write_0600(p, txt)
-        target = os.path.join(d, "opencode.json")
-        if os.path.exists(target) and not force:
-            done[target] = "exists (kept; --force to overwrite)"
-        else:
+        if global_:
+            gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".config", "opencode")
+            os.makedirs(gdir, exist_ok=True)
+            target = os.path.join(gdir, "opencode.jsonc")
             if os.path.exists(target):
+                with open(target, encoding="utf-8") as f:
+                    raw = f.read()
+                try:
+                    cur = json.loads(raw) if raw.strip() else {}
+                except ValueError:
+                    print("swapback: error: %s is not plain JSON (comments or trailing commas); add the provider "
+                          "block by hand, leaving the file untouched" % target, file=sys.stderr)
+                    return 2
                 _backup_copy(target)
-            _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
-                                            "provider": {"swapback": _opencode_provider_block(port)},
-                                            "model": "swapback/your-model"}, indent=2) + "\n")
-            done[target] = "written"
-    print(json.dumps({"harness": harness, "files": done,
-                      "next": ["edit known.yaml (or: swapback known init), then: swapback check-config",
-                               "start the proxy: swapback-proxy",
-                               "set PROVIDER_API_KEY and run opencode; pick the model 'swapback/your-model'"]}))
+                cur.setdefault("provider", {})["swapback"] = _opencode_provider_block(port)
+                cur.setdefault("$schema", "https://opencode.ai/config.json")
+                cur.setdefault("model", "swapback/your-model")
+                _write_0600(target, json.dumps(cur, indent=2) + "\n")
+                done[target] = "merged provider 'swapback' (existing settings kept, .bak copy made)"
+            else:
+                _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
+                                                "provider": {"swapback": _opencode_provider_block(port)},
+                                                "model": "swapback/your-model"}, indent=2) + "\n")
+                done[target] = "written"
+        else:
+            _starter_files(d, upstream, done)
+            target = os.path.join(d, "opencode.json")
+            if os.path.exists(target) and not force:
+                done[target] = "exists (kept; --force to overwrite)"
+            else:
+                if os.path.exists(target):
+                    _backup_copy(target)
+                _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
+                                                "provider": {"swapback": _opencode_provider_block(port)},
+                                                "model": "swapback/your-model"}, indent=2) + "\n")
+                done[target] = "written"
+        nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
+               "start the proxy: swapback-proxy",
+               "set PROVIDER_API_KEY and run opencode; pick the model 'swapback/your-model'"]
+    print(json.dumps({"harness": harness, "files": done, "next": nxt}))
     return 0
 
 
