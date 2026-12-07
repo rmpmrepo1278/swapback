@@ -258,7 +258,7 @@ class H(BaseHTTPRequestHandler):
                         self.send_header(k, v)
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                st = {"_forms": forms}
+                st = {"_forms": forms, "_split_calls": True}
                 tmpl = None
                 held = []                               # an Anthropic `event:` line waits for its `data:` line, so a
                 while True:                             # flushed delta can be sent as a whole event before it
@@ -291,6 +291,8 @@ class H(BaseHTTPRequestHandler):
                                     if tmpl is None and isinstance(ev, dict):
                                         tmpl = {k: ev[k] for k in ("id", "object", "created", "model") if k in ev}
                                     S.restore_sse_event(SCR, ev, st)
+                                    for pre in S.take_pre_chunks(st, tmpl):
+                                        self._chunk(b"data: " + json.dumps(pre, ensure_ascii=False).encode() + b"\n\n")
                                 line = b"data: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n"
                             except ValueError:
                                 pass
