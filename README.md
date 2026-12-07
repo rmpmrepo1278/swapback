@@ -56,6 +56,16 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
 - **[Claude Code](https://code.claude.com)**: verified end to end (2.1.337) through the proxy against live
   free-tier models in Anthropic Messages mode, values restored byte-exact. `swapback setup claude-code`
   writes the `.claude/settings.json` env block.
+- **Basic check** (Pi 0.73.1, Crush 0.105.0, Aider 0.86.2, Goose 1.62.0, CodeWhale 0.10.4): one short prompt each
+  through the proxy, fake data only, no file-edit or multi-tool runs. Against a mock upstream no request contained
+  a listed value and placeholders came back restored; a live free-model call returned the real values. This is a
+  weaker check than OpenCode and Claude Code above. Per-tool settings (no keys) in
+  [docs/harnesses.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/harnesses.md).
+  CodeWhale (formerly DeepSeek-TUI) sends its own usage telemetry outside the proxy; turn it off with
+  `codewhale config set telemetry false`.
+- **Qwen Code 0.29.6**: same basic check, with a warning. It rewrites `name@domain` in a prompt to `name @domain`
+  before sending, so the proxy masks the name part and the domain can go upstream. Avoid `@` addresses in Qwen
+  prompts.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
   every day, on real email and calendar traffic.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM
