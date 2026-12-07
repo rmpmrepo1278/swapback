@@ -2611,6 +2611,8 @@ def restore_sse_event(scr, ev, state):
             k = (i, "tc", tc.get("index", 0))
             r = state.get(k)
             if r is None:
+                if state.get("_split_calls"):           # a new call starts: the earlier calls are complete (#3)
+                    _flush_held_calls(scr, i, k, state)
                 r = state[k] = ToolArgsStream(scr, True, state.setdefault("_stats", {}), state.get("_forms"))
             r.add_name(fn.get("name"))
             if isinstance(fn.get("arguments"), str):
@@ -2618,6 +2620,30 @@ def restore_sse_event(scr, ev, state):
         if ch.get("finish_reason"):
             _flush_choice(scr, ch, i, state)
     return ev
+
+
+def _flush_held_calls(scr, i, new_key, state):
+    """A tool call with a new index starts in choice i: in the OpenAI stream format the calls before it are complete, so
+    what the restore policy still holds for them (keep_if_url) goes out now, one chunk per call, ahead of the current
+    chunk (opt-in: state["_split_calls"] = True, set by the proxy, because the caller must send the queued chunks). Clients that attach argument pieces by stream order (LiteLLM /v1/messages, so Claude Code) then give each
+    call its own arguments. The chunks wait in state["_pre"]; the proxy sends them with take_pre_chunks()."""
+    for k, r in list(state.items()):
+        if not (isinstance(k, tuple) and len(k) == 3 and k[0] == i and k[1] == "tc" and k != new_key):
+            continue
+        rest = r.flush()
+        if rest:
+            state.setdefault("_pre", []).append(
+                {"choices": [{"index": i, "delta": {"tool_calls": [{"index": k[2], "function": {"arguments": rest}}]},
+                              "finish_reason": None}]})
+
+
+def take_pre_chunks(state, template=None):
+    """chunks to send BEFORE the event just passed to restore_sse_event (see _flush_held_calls); empties the queue."""
+    out, state["_pre"] = state.get("_pre") or [], []
+    for c in out:
+        for k, v in (template or {}).items():
+            c.setdefault(k, v)
+    return out
 
 
 def _flush_choice(scr, ch, i, state):
