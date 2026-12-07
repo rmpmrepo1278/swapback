@@ -50,6 +50,24 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
 - **[OpenClaw](https://github.com/openclaw/openclaw)**: tested end to end (2026.10.7) with one provider block; its
   `exec`, `web_fetch`, `web_search`, `browser` and `message` tools keep placeholders by default.
   [Config](https://github.com/rmpmrepo1278/swapback/blob/main/docs/guide.md#use-with-agents).
+- **[OpenCode](https://opencode.ai)**: verified end to end (1.19.6): a live run through the proxy against the
+  built-in mock upstream (of 779 upstream requests, none contained a listed value; replies restored byte-exact,
+  streamed) and one live free-tier model call. `swapback setup opencode` writes the provider block.
+- **[Claude Code](https://code.claude.com)**: verified end to end (2.1.337) through the proxy against live
+  free-tier models in Anthropic Messages mode, values restored byte-exact. `swapback setup claude-code`
+  writes the `.claude/settings.json` env block.
+- **Basic check** (Pi 0.73.1, Crush 0.105.0, Aider 0.86.2, Goose 1.62.0, CodeWhale 0.10.4): one short prompt each
+  through the proxy, fake data only, no file-edit or multi-tool runs. Against a mock upstream no request contained
+  a listed value and placeholders came back restored; a live free-model call returned the real values. This is a
+  weaker check than OpenCode and Claude Code above. Per-tool settings (no keys) in
+  [docs/harnesses.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/harnesses.md).
+  CodeWhale (formerly DeepSeek-TUI) sends its own usage telemetry outside the proxy (turn it off with
+  `codewhale config set telemetry false`) and checks GitHub for newer releases in the background at startup (its
+  docs describe `[update] check_for_updates = false` to stop that; not tested here).
+- **Qwen Code 0.29.6**: same basic check, with a warning. In 0.29.6 it rewrites `name@domain` in a prompt to
+  `name @domain` before sending (observed). The email is then no longer recognised as an email, so the proxy cannot
+  mask it as one. A listed name part is still swapped, but the domain can go upstream. Avoid `@` addresses in Qwen
+  prompts.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
   every day, on real email and calendar traffic.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM
