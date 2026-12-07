@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **`swapback setup opencode`.** Writes the `opencode.json` provider block that points OpenCode at the local proxy, project-local by default (`--global` merges into `~/.config/opencode/opencode.jsonc`, existing settings kept, a `.bak` copy made first). A harness is offered only after an end-to-end verification through the proxy: OpenCode 1.19.6 was run against the built-in mock upstream (779 upstream requests, no listed value seen, replies restored byte-exact, streamed) and against a live free-tier model through an OpenAI-compatible chain.
+
 ## [0.5.1] - 2026-12-07
 
 ### Fixed

@@ -2978,6 +2978,11 @@ _COMMANDS = (
      "Write swapback.yaml, known.yaml and private_terms.example.yaml into the current directory (or --dir) from the example files shipped with "
      "the package, with 0600 permissions. Existing files are left alone unless --force. Edit known.yaml (or build it "
      "with `swapback known init`), then run `swapback check-config`."),
+    ("setup", "configure a coding agent to use the proxy (verified harnesses only)",
+     "Write the provider config that points a coding agent at the local swapback proxy: `swapback setup opencode` "
+     "writes opencode.json in the current directory and, if there is no swapback.yaml yet, the starter files too. "
+     "A harness is offered only after an end-to-end run through the proxy. Project-local by default; --global "
+     "merges into the global config instead (existing settings kept, a .bak copy made first)."),
     ("demo", "see it work in 10 seconds: a built-in fake model, no API key, no config",
      "Start a built-in fake model (it echoes what it receives) and a proxy in front of it on free loopback ports, "
      "send one plain, one streamed and one tool-call request with made-up personal data, and show what your app "
@@ -3018,6 +3023,93 @@ def init_files(d=".", force=False):
     return 0
 
 
+_SETUP_HARNESSES = ("opencode",)                    # a harness joins only after an end-to-end run through the proxy
+
+
+def _write_0600(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def _backup_copy(path):
+    import shutil, time
+    dst = path + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(path, dst)
+    return dst
+
+
+def _opencode_provider_block(port):
+    return {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "swapback",
+        "options": {"baseURL": "http://127.0.0.1:%d/v1" % port, "apiKey": "{env:PROVIDER_API_KEY}"},
+        "models": {"your-model": {"name": "your-model via swapback"}},
+    }
+
+
+def setup_harness(harness, d=".", port=8787, upstream=None, global_=False, force=False, global_config_dir=None):
+    """Write the provider config that points a coding agent at the local swapback proxy. Project-local by default;
+    with global_ it merges into the global config of the harness instead (existing settings kept, a .bak copy made
+    first). Prints what it did (paths and next steps, never a value); returns an exit code."""
+    if harness not in _SETUP_HARNESSES:
+        print("swapback: error: no verified setup for %r yet (verified: %s)" % (harness, ", ".join(_SETUP_HARNESSES)),
+              file=sys.stderr)
+        return 2
+    done = {}
+    if global_:
+        gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".config", "opencode")
+        os.makedirs(gdir, exist_ok=True)
+        target = os.path.join(gdir, "opencode.jsonc")
+        if os.path.exists(target):
+            with open(target, encoding="utf-8") as f:
+                raw = f.read()
+            try:
+                cur = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                print("swapback: error: %s is not plain JSON (comments or trailing commas); add the provider block "
+                      "by hand, leaving the file untouched" % target, file=sys.stderr)
+                return 2
+            _backup_copy(target)
+            cur.setdefault("provider", {})["swapback"] = _opencode_provider_block(port)
+            cur.setdefault("$schema", "https://opencode.ai/config.json")
+            cur.setdefault("model", "swapback/your-model")
+            _write_0600(target, json.dumps(cur, indent=2) + "\n")
+            done[target] = "merged provider 'swapback' (existing settings kept, .bak copy made)"
+        else:
+            _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
+                                            "provider": {"swapback": _opencode_provider_block(port)},
+                                            "model": "swapback/your-model"}, indent=2) + "\n")
+            done[target] = "written"
+    else:
+        os.makedirs(d, exist_ok=True)
+        if not os.path.exists(os.path.join(d, "swapback.yaml")):
+            init_files(d)
+            done["starter files"] = "swapback.yaml + known.yaml written (edit known.yaml before starting the proxy)"
+            if upstream:
+                p = os.path.join(d, "swapback.yaml")
+                with open(p, encoding="utf-8") as f:
+                    txt = f.read()
+                txt = re.sub(r"(?m)^upstream:.*$", "upstream: %s" % upstream, txt, count=1)
+                _write_0600(p, txt)
+        target = os.path.join(d, "opencode.json")
+        if os.path.exists(target) and not force:
+            done[target] = "exists (kept; --force to overwrite)"
+        else:
+            if os.path.exists(target):
+                _backup_copy(target)
+            _write_0600(target, json.dumps({"$schema": "https://opencode.ai/config.json",
+                                            "provider": {"swapback": _opencode_provider_block(port)},
+                                            "model": "swapback/your-model"}, indent=2) + "\n")
+            done[target] = "written"
+    print(json.dumps({"harness": harness, "files": done,
+                      "next": ["edit known.yaml (or: swapback known init), then: swapback check-config",
+                               "start the proxy: swapback-proxy",
+                               "set PROVIDER_API_KEY and run opencode; pick the model 'swapback/your-model'"]}))
+    return 0
+
+
 def _version():
     from . import __version__
     return __version__
@@ -3041,6 +3133,16 @@ def cli_parser():
         if name == "init":
             sp.add_argument("--dir", default=".", help="where to write the files (default: the current directory)")
             sp.add_argument("--force", action="store_true", help="overwrite existing files")
+        if name == "setup":
+            sp.add_argument("harness", choices=sorted(_SETUP_HARNESSES),
+                            help="the agent harness to configure (only harnesses verified end to end)")
+            sp.add_argument("--dir", default=".", help="project directory for the harness config (default: current directory)")
+            sp.add_argument("--port", type=int, default=8787, help="the port the proxy will listen on (default 8787)")
+            sp.add_argument("--upstream", default=None,
+                            help="provider base URL, written into a NEW swapback.yaml only (an existing config is not changed)")
+            sp.add_argument("--global", dest="global_", action="store_true",
+                            help="merge into the global opencode.jsonc instead of writing a project file")
+            sp.add_argument("--force", action="store_true", help="overwrite an existing harness config (a .bak copy is kept)")
     from . import known
     known.add_parser(sub)
     return ap
@@ -3075,6 +3177,9 @@ def _main(argv=None):
         sys.exit(selftest.main(as_json=args.json))
     if cmd == "init":                                 # needs no config: it writes one
         sys.exit(init_files(args.dir, args.force))
+    if cmd == "setup":                                # needs no config: it writes harness files
+        sys.exit(setup_harness(args.harness, d=args.dir, port=args.port, upstream=args.upstream,
+                               global_=args.global_, force=args.force))
     if cmd == "known":                                # works without a config; uses its known_file when there is one
         from . import known
         try:

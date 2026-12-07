@@ -50,6 +50,9 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
 - **[OpenClaw](https://github.com/openclaw/openclaw)**: tested end to end (2026.10.7) with one provider block; its
   `exec`, `web_fetch`, `web_search`, `browser` and `message` tools keep placeholders by default.
   [Config](https://github.com/rmpmrepo1278/swapback/blob/main/docs/guide.md#use-with-agents).
+- **[OpenCode](https://opencode.ai)**: verified end to end (1.19.6): a live run through the proxy against the
+  built-in mock upstream (of 779 upstream requests, none contained a listed value; replies restored byte-exact,
+  streamed) and one live free-tier model call. `swapback setup opencode` writes the provider block.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
   every day, on real email and calendar traffic.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM
