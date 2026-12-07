@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-07
 
 ### Fixed
 - **Streamed replies with several tool calls and `tool_restore.keep_if_url` (#3).** Held tool-call arguments no longer arrive merged in one final chunk. When a call with a new index starts, the proxy first sends the held arguments of the earlier calls, one chunk per call. Clients that attach argument pieces by stream order (LiteLLM `/v1/messages`, so Claude Code) now give each call its own arguments. Library callers of `restore_sse_event` keep the old behaviour unless they set `state["_split_calls"] = True` and send `take_pre_chunks(state)` before each event.
