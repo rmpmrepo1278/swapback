@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">swapback</h1>
 
-<p align="center"><b>Your data stays yours.</b> A local proxy that swaps names, emails, phones and keys for placeholders before a prompt reaches an LLM provider, and puts them back in the reply.</p>
+<p align="center"><b>List-first PII protection for AI agents.</b> Write down the names, emails, phones and IDs that must never reach a model provider; swapback swaps them for placeholders and restores them in the reply. Add a local name detector only if you want it to catch names you never listed. It fails closed, and keeps placeholders in tool calls that could send data out.</p>
 
 <p align="center">
   <a href="https://pypi.org/project/swapback/"><img src="https://img.shields.io/pypi/v/swapback.svg" alt="PyPI version"></a>
@@ -20,6 +20,10 @@
     <img src="https://raw.githubusercontent.com/rmpmrepo1278/swapback/main/docs/assets/demo-dark.gif" alt="Terminal: pip install swapback, then swapback demo. The app sends a made-up name, email and phone; the model receives PERSON_1, EMAIL_1 and PHONE_1 placeholders; the app gets the original values back. PASS." width="720">
   </picture>
 </p>
+
+> **Use it when** the sensitive data is a list you can write down (family, clients, contacts, IDs) and you run agents
+> that call tools.
+> **Skip it when** you need unlisted-name detection on by default, image or PDF scrubbing, or a desktop app.
 
 ## Quickstart
 
@@ -94,7 +98,7 @@ flowchart LR
    arguments. Network, shell and send-style tool calls keep the placeholder unless you allow the tool, so a
    prompt-injected `web_fetch` cannot carry your email out.
 
-No model to download by default: exact matching plus patterns, about 7,100 lines of Python, 3 core
+No model to download by default: exact matching plus patterns, about 7,200 lines of Python, 3 core
 dependencies. Need to catch unlisted names or multilingual PII? Opt in to the optional local NER backend
 (`pip install 'swapback[newmean]'`, 2.6–15.5 MB, 54 languages, powered by [newmean.ai](https://newmean.ai)
 `newmean-pii`, Apache-2.0). Re-run the leak test yourself with `swapback selftest` (made-up data, 7 request paths,
@@ -112,7 +116,7 @@ about 12 s).
 | Changes per release | [CHANGELOG.md](https://github.com/rmpmrepo1278/swapback/blob/main/CHANGELOG.md) |
 | Reporting a vulnerability | [SECURITY.md](https://github.com/rmpmrepo1278/swapback/blob/main/SECURITY.md) |
 
-Project facts: Python 3.11+, about 7,100 lines (343 KB), 3 core dependencies (PyYAML, phonenumbers, pyahocorasick), stdlib
+Project facts: Python 3.11+, about 7,200 lines (353 KB), 3 core dependencies (PyYAML, phonenumbers, pyahocorasick), stdlib
 HTTP server, MIT.
 
 ## Development
