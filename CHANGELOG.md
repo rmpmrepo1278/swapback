@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-07
+
+### Changed
+- Docs only, no code changes. README: list-first opening, "Use it when / Skip it when" box, an 80-second demo GIF (made-up data) and short pages for OpenClaw, Claude Code and Hermes under `docs/agents/`. Line count corrected to about 7,200. The demo GIF and page links are now absolute URLs so they render on the PyPI page.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added
