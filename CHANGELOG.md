@@ -3,11 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-07
 
 ### Added
 - **`swapback setup opencode`.** Writes the `opencode.json` provider block that points OpenCode at the local proxy, project-local by default (`--global` merges into `~/.config/opencode/opencode.jsonc`, existing settings kept, a `.bak` copy made first). A harness is offered only after an end-to-end verification through the proxy: OpenCode 1.19.6 was run against the built-in mock upstream (779 upstream requests, no listed value seen, replies restored byte-exact, streamed) and against a live free-tier model through an OpenAI-compatible chain.
 - **`swapback setup claude-code`.** Writes `.claude/settings.json` with the `env` block that points Claude Code at the local proxy (`ANTHROPIC_BASE_URL`, model names; the key stays an environment variable, never a file). Claude Code 2.1.337 was verified end to end through the proxy against live free-tier models in Anthropic Messages mode, values restored byte-exact.
+- **Basic-check harness list.** README and `docs/harnesses.md` now list Pi, Crush, Aider, Goose and CodeWhale (one short prompt each, fake data, mock upstream carried no listed value, live free-model restore), plus Qwen Code with a warning that it rewrites `name@domain` to `name @domain`.
+- **GitHub Release on a version tag.** `release.yml` creates the GitHub Release (notes from this file, wheel and sdist attached, marked Latest).
 
 ## [0.5.1] - 2026-12-07
 
