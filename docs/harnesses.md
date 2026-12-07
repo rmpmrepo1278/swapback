@@ -64,7 +64,9 @@ model = "MODEL"
 ```
 
 Run: `codewhale --config config.toml exec "your prompt"`. It sends usage telemetry outside the proxy (counts, no
-content, per its notice). Turn it off with `codewhale config set telemetry false`.
+content, per its notice). Turn it off with `codewhale config set telemetry false`. It also checks GitHub for newer
+releases in the background at startup; its docs describe `[update] check_for_updates = false` to stop that (not
+tested here).
 
 ## Qwen Code (0.29.6): read the warning
 
@@ -73,7 +75,8 @@ export OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=YOUR_KEY OPENAI_M
 qwen --auth-type openai -p "your prompt"
 ```
 
-Qwen Code rewrites `name@domain` in a prompt to `name @domain` before it sends the request. The proxy then masks
-the name part and the `@domain` part can go upstream. Avoid email addresses with `@` in Qwen prompts. Qwen also
+In 0.29.6, Qwen Code rewrites `name@domain` in a prompt to `name @domain` before it sends the request (observed).
+The email is then no longer recognised as an email, so the proxy cannot mask it as one. A listed name part is still
+swapped, but the domain can go upstream. Avoid email addresses with `@` in Qwen prompts. Qwen also
 loads `QWEN.md` and memory files from the working folder and its parents; use `--safe-mode` and an empty folder to
 keep personal files out of the prompt.

@@ -61,10 +61,12 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
   a listed value and placeholders came back restored; a live free-model call returned the real values. This is a
   weaker check than OpenCode and Claude Code above. Per-tool settings (no keys) in
   [docs/harnesses.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/harnesses.md).
-  CodeWhale (formerly DeepSeek-TUI) sends its own usage telemetry outside the proxy; turn it off with
-  `codewhale config set telemetry false`.
-- **Qwen Code 0.29.6**: same basic check, with a warning. It rewrites `name@domain` in a prompt to `name @domain`
-  before sending, so the proxy masks the name part and the domain can go upstream. Avoid `@` addresses in Qwen
+  CodeWhale (formerly DeepSeek-TUI) sends its own usage telemetry outside the proxy (turn it off with
+  `codewhale config set telemetry false`) and checks GitHub for newer releases in the background at startup (its
+  docs describe `[update] check_for_updates = false` to stop that; not tested here).
+- **Qwen Code 0.29.6**: same basic check, with a warning. In 0.29.6 it rewrites `name@domain` in a prompt to
+  `name @domain` before sending (observed). The email is then no longer recognised as an email, so the proxy cannot
+  mask it as one. A listed name part is still swapped, but the domain can go upstream. Avoid `@` addresses in Qwen
   prompts.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
   every day, on real email and calendar traffic.
