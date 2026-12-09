@@ -1607,6 +1607,7 @@ class Scrubber:
             if "\\" in text:
                 ph_ranges += [m.span() for m in JS_PH_RE.finditer(text)]
             for det in self.extra_detectors:
+                _tick()
                 extra_hits = det.find(text) if hasattr(det, "find") else det(text)
                 if esc:
                     extra_hits = self._clamp_found(extra_hits, text, esc)

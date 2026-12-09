@@ -10,6 +10,8 @@ vault persistence, streaming restore, egress tool policies, and fail-closed chec
 from __future__ import annotations
 
 import threading
+import time
+from contextlib import contextmanager
 from typing import Any, Callable, Iterable, Mapping
 
 __all__ = [
@@ -41,6 +43,7 @@ LABEL_MAP: dict[str, str] = {
 _ALLOWED_CONFIG_KEYS = frozenset(
     {
         "enabled",
+        "pool_size",
         "size",
         "variant",
         "sensitivity",
@@ -141,6 +144,9 @@ def normalize_config(value: Any) -> dict[str, Any] | None:
                 "newmean.size must be one of %s, not %r" % (", ".join(VALID_SIZES), size)
             )
         opts["size"] = size.strip().lower()
+        pool_size = opts.get("pool_size", 1)
+        if type(pool_size) is not int or not 1 <= pool_size <= 2:
+            raise ValueError("newmean.pool_size must be an integer from 1 to 2")
         if "sensitivity" in opts and opts["sensitivity"] is not None:
             sens = opts["sensitivity"]
             if isinstance(sens, bool):
@@ -221,7 +227,14 @@ class NewmeanDetector:
         on_progress: Callable[[str, int, int], None] | None = None,
         label_map: Mapping[str, str] | None = None,
         redactor: Any = None,
+        pool_size: int = 1,
     ) -> None:
+        if type(pool_size) is not int or not 1 <= pool_size <= 2:
+            raise ValueError("pool_size must be an integer from 1 to 2")
+        if pool_size > 1 and redactor is not None:
+            raise ValueError("injected redactor requires pool_size=1")
+        self.pool_size = pool_size
+        self._pool = None
         size_norm = str(size).strip().lower()
         if size_norm not in VALID_SIZES:
             raise ValueError(
@@ -262,6 +275,14 @@ class NewmeanDetector:
             # Verify the optional dependency is installed immediately so fail-closed
             # callers get a clear ImportError at startup rather than mid-request.
             _import_newmean()
+        if pool_size > 1:
+            options = dict(size=self.size, variant=self.variant, sensitivity=self.sensitivity,
+                           labels=self.labels, regex=self.regex, keep_emoji=self.keep_emoji,
+                           whole_words=self.whole_words, strict_short_names=self.strict_short_names,
+                           allow=self.allow, block=self.block, lists_id=self.lists_id,
+                           model_dir=self.model_dir, cache_dir=self.cache_dir, model_url=self.model_url,
+                           on_progress=self.on_progress, label_map=self.label_map)
+            self._pool = _InstancePool([NewmeanDetector(**options) for _ in range(pool_size)])
 
     @classmethod
     def from_config(cls, value: Any) -> "NewmeanDetector | None":
@@ -296,6 +317,9 @@ class NewmeanDetector:
 
     def load(self) -> Any:
         """Load the underlying newmean-pii redactor now (thread-safe, idempotent)."""
+        if self._pool is not None:
+            with self._pool.borrow() as detector:
+                return detector.load()
         if self._redactor is None:
             with self._lock:
                 if self._redactor is None:
@@ -311,8 +335,14 @@ class NewmeanDetector:
         """Detect PII in ``text`` and return ``[(start, end, TYPE, value)]``."""
         if not text:
             return []
+        if self._pool is not None:
+            with self._pool.borrow() as detector:
+                return detector.find(text)
+        from .core import _tick
+        _tick()
         redactor = self.load()
         with self._lock:
+            _tick()
             spans = redactor.detect(text)
         out: list[tuple[int, int, str, str]] = []
         n = len(text)
@@ -336,12 +366,21 @@ class NewmeanDetector:
 
     def info(self) -> dict[str, Any]:
         """Return model metadata from the underlying redactor (loads if not loaded)."""
+        if self._pool is not None:
+            with self._pool.borrow() as detector:
+                return detector.info()
         redactor = self.load()
         fn = getattr(redactor, "info", None)
         return dict(fn()) if callable(fn) else {"size": self.size}
 
     def summary(self) -> dict[str, Any]:
         """Safe, value-free config summary for check-config and /scrubber/health."""
+        if self._pool is not None:
+            summaries = self._pool.summaries()
+            result = dict(summaries[0])
+            result.update(pool_size=self.pool_size, loaded=all(x["loaded"] for x in summaries),
+                          loaded_instances=sum(x["loaded"] for x in summaries))
+            return result
         return {
             "enabled": True,
             "size": self.size,
@@ -351,6 +390,9 @@ class NewmeanDetector:
         }
 
     def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            return
         with self._lock:
             red = self._redactor
             if red is not None and self._owns_redactor:
@@ -364,3 +406,52 @@ class NewmeanDetector:
 
     def __exit__(self, *exc: Any) -> None:
         self.close()
+
+
+class _InstancePool:
+    """Bounded model instances. Close waits for users; no request text is stored."""
+    def __init__(self, detectors):
+        self.detectors = tuple(detectors)
+        self.available = list(detectors)
+        self.condition = threading.Condition()
+        self.closing = False
+
+    @contextmanager
+    def borrow(self):
+        from .core import _TL, _tick, ScrubError
+        with self.condition:
+            while True:
+                _tick()
+                deadline = getattr(_TL, "deadline", None)
+                remaining = None if deadline is None else deadline[0] - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise ScrubError("request took longer than %g s to check (scrub_timeout_s); nothing was forwarded" % deadline[1])
+                if not self.closing and self.available:
+                    detector = self.available.pop(0)
+                    break
+                self.condition.wait(timeout=remaining)
+        try:
+            _tick()
+            yield detector
+        finally:
+            with self.condition:
+                self.available.append(detector)
+                self.condition.notify_all()
+
+    def summaries(self):
+        with self.condition:
+            return [d.summary() for d in self.detectors]
+
+    def close(self):
+        with self.condition:
+            while self.closing:
+                self.condition.wait()
+            self.closing = True
+            try:
+                while len(self.available) != len(self.detectors):
+                    self.condition.wait()
+                for detector in self.detectors:
+                    detector.close()
+            finally:
+                self.closing = False
+                self.condition.notify_all()
