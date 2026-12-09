@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-09
+
+### Added
+- Four shipped secret rules in `vendor/extra_rules.toml`: AWS-style access keys with explicit boundaries (`aws-access-token-boundary`), `password`/`passwd`/`db_pass` assignment lines (`password-assignment`), generic `api_key`/`secret`/`token` assignments with 12+ char values (`generic-key-assignment`), and dashed `sk-` key formats (`sk-dashed-key`). Verified against a 13-value fake-secret suite through the proxy path before release.
+
 ## [0.6.1] - 2026-12-07
 
 ### Changed
