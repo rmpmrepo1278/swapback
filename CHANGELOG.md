@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-09
+
+### Added
+- **`newmean.pool_size` config option** (integer 1 or 2, default 1). With `pool_size: 2` the newmean detector runs two pooled instances so two scrub requests can be processed in parallel. Validated at load; an injected redactor requires `pool_size=1`. No change to default behavior.
+
 ## [0.6.2] - 2026-12-09
 
 ### Added
