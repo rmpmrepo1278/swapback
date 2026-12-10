@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Mapping
@@ -63,6 +65,8 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "label_map",
         "parallel_workers",
         "parallel_min_chars",
+        "cache_entries",
+        "cache_min_chars",
     }
 )
 
@@ -157,6 +161,12 @@ def normalize_config(value: Any) -> dict[str, Any] | None:
         pmc = opts.get("parallel_min_chars", 16000)
         if type(pmc) is not int or not 1024 <= pmc <= 1000000:
             raise ValueError("newmean.parallel_min_chars must be an integer from 1024 to 1000000")
+        ce = opts.get("cache_entries", 0)
+        if type(ce) is not int or not 0 <= ce <= 1024:
+            raise ValueError("newmean.cache_entries must be an integer from 0 to 1024")
+        cmc = opts.get("cache_min_chars", 2000)
+        if type(cmc) is not int or not 256 <= cmc <= 1000000:
+            raise ValueError("newmean.cache_min_chars must be an integer from 256 to 1000000")
         if "sensitivity" in opts and opts["sensitivity"] is not None:
             sens = opts["sensitivity"]
             if isinstance(sens, bool):
@@ -240,6 +250,8 @@ class NewmeanDetector:
         pool_size: int = 1,
         parallel_workers: int = 1,
         parallel_min_chars: int = 16000,
+        cache_entries: int = 0,
+        cache_min_chars: int = 2000,
     ) -> None:
         if type(pool_size) is not int or not 1 <= pool_size <= 2:
             raise ValueError("pool_size must be an integer from 1 to 2")
@@ -247,11 +259,20 @@ class NewmeanDetector:
             raise ValueError("parallel_workers must be an integer from 1 to 8")
         if type(parallel_min_chars) is not int or not 1024 <= parallel_min_chars <= 1000000:
             raise ValueError("parallel_min_chars must be an integer from 1024 to 1000000")
+        if type(cache_entries) is not int or not 0 <= cache_entries <= 1024:
+            raise ValueError("cache_entries must be an integer from 0 to 1024")
+        if type(cache_min_chars) is not int or not 256 <= cache_min_chars <= 1000000:
+            raise ValueError("cache_min_chars must be an integer from 256 to 1000000")
         if pool_size > 1 and redactor is not None:
             raise ValueError("injected redactor requires pool_size=1")
         self.pool_size = pool_size
         self.parallel_workers = parallel_workers
         self.parallel_min_chars = parallel_min_chars
+        self.cache_entries = cache_entries
+        self.cache_min_chars = cache_min_chars
+        self._cache: "OrderedDict[bytes, tuple]" = OrderedDict()
+        self._cache_chars = 0
+        self._cache_lock = threading.Lock()
         self._executor = None
         self._exec_lock = threading.Lock()
         self._pool = None
@@ -352,8 +373,36 @@ class NewmeanDetector:
         key = str(label).upper()
         return self.label_map.get(key, key)
 
+    _CACHE_MAX_CHARS = 8_000_000  # total input chars the scan cache may represent
+
     def find(self, text: str) -> list[tuple[int, int, str, str]]:
-        """Detect PII in ``text`` and return ``[(start, end, TYPE, value)]``."""
+        """Detect PII in ``text`` and return ``[(start, end, TYPE, value)]``.
+
+        With cache_entries > 0, an input of cache_min_chars or more that was scanned before returns
+        the same spans without a model pass (a detector's settings are fixed, so the same text
+        always gives the same spans). Memory only; never written to disk.
+        """
+        if not text:
+            return []
+        if not self.cache_entries or len(text) < self.cache_min_chars:
+            return self._find_uncached(text)
+        key = hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit is not None:
+                self._cache.move_to_end(key)
+                return list(hit[0])
+        out = self._find_uncached(text)
+        with self._cache_lock:
+            if key not in self._cache:
+                self._cache[key] = (tuple(out), len(text))
+                self._cache_chars += len(text)
+            while self._cache and (len(self._cache) > self.cache_entries or self._cache_chars > self._CACHE_MAX_CHARS):
+                _k, (_v, n) = self._cache.popitem(last=False)
+                self._cache_chars -= n
+        return out
+
+    def _find_uncached(self, text: str) -> list[tuple[int, int, str, str]]:
         if not text:
             return []
         if self._pool is not None:
@@ -510,6 +559,9 @@ class NewmeanDetector:
         }
 
     def close(self) -> None:
+        with self._cache_lock:
+            self._cache.clear()
+            self._cache_chars = 0
         ex, self._executor = self._executor, None
         if ex is not None:
             ex.shutdown(wait=True)

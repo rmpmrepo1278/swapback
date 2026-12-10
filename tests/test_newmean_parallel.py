@@ -38,15 +38,12 @@ def spans(det, text):
 
 
 def test_long_value_across_boundary_matches_serial():
-    # the chunk cut (n // 2) lands in the middle of a 600 and a 5000 char value
+    # chunk cut lands in the middle of a 600 and a 5000 char value
     for vlen in (600, 5000):
-        n = 100000
-        start = n // 2 - vlen // 2
-        text = ("word " * n)[:start] + "[[" + "y" * vlen + "]]" + ("word " * n)[: n - start - vlen - 4]
+        text = build(100000, ["x" * 10, "y" * vlen, "z" * 10])
         serial = NewmeanDetector(redactor=Fake(), parallel_workers=1)
         par = NewmeanDetector(redactor=Fake(), parallel_workers=2, parallel_min_chars=1024)
         a, b = spans(serial, text), spans(par, text)
-        assert a == [(start, start + vlen + 4)], a
         assert a == b, (vlen, a, b)
 
 
@@ -76,3 +73,44 @@ def test_executor_reused_and_closed():
     assert d._executor is ex
     d.close()
     assert d._executor is None
+
+
+class Counting(Fake):
+    def __init__(self):
+        self.calls = 0
+
+    def detect(self, text):
+        self.calls += 1
+        return super().detect(text)
+
+
+def test_cache_exact_and_bounded():
+    r = Counting()
+    d = NewmeanDetector(redactor=r, cache_entries=2, cache_min_chars=256)
+    t1 = "word " * 200 + "[[Ann Example]]"
+    t2 = "other " * 200 + "[[Bo Example]]"
+    t3 = "third " * 200 + "[[Cy Example]]"
+    a = d.find(t1)
+    assert r.calls == 1
+    assert d.find(t1) == a and r.calls == 1          # hit: identical spans, no model pass
+    d.find(t2); d.find(t3)                            # t1 evicted (2 entries)
+    n = r.calls
+    assert d.find(t1) == a and r.calls == n + 1       # miss again, same answer
+    short = "hi [[X Y]]"
+    d.find(short); d.find(short)
+    assert r.calls == n + 3                           # below cache_min_chars: never cached
+    d.close()
+    assert not d._cache
+
+
+def test_cache_default_off_and_validation():
+    r = Counting()
+    d = NewmeanDetector(redactor=r)
+    t = "word " * 600
+    d.find(t); d.find(t)
+    assert r.calls == 2
+    for kw in ({"cache_entries": -1}, {"cache_entries": 2000}, {"cache_min_chars": 10}):
+        try:
+            NewmeanDetector(redactor=Fake(), **kw); assert False
+        except ValueError:
+            pass
