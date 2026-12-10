@@ -389,7 +389,8 @@ class NewmeanDetector:
 
         With cache_entries > 0, an input of cache_min_chars or more that was scanned before returns
         the same spans without a model pass (a detector's settings are fixed, so the same text
-        always gives the same spans). Only offsets and types are kept (values are re-sliced from the caller's text), in memory, never on disk.
+        always gives the same spans). Only offsets and types are kept (values are re-sliced from the caller's text);
+        no text or matched value is ever stored. Optionally persisted to disk, see attach_cache_file.
         """
         if not text:
             return []
@@ -403,14 +404,17 @@ class NewmeanDetector:
                 # rebuild the values from this call's own text: nothing PII-bearing is kept
                 return [(a, b, t, text[a:b]) for a, b, t in hit[0]]
         out = self._find_uncached(text)
+        stored = False
         with self._cache_lock:
             if key not in self._cache:
                 self._cache[key] = (tuple((a, b, t) for a, b, t, _v in out), len(text))
                 self._cache_chars += len(text)
+                stored = True
             while self._cache and (len(self._cache) > self.cache_entries or self._cache_chars > self._CACHE_MAX_CHARS):
                 _k, (_v, n) = self._cache.popitem(last=False)
                 self._cache_chars -= n
-        self._save_cache_file()
+        if stored:  # a duplicate concurrent scan stores nothing, so it rewrites nothing
+            self._save_cache_file()
         return out
 
     # disk persistence of the scan cache (offsets and types only; never text or values) ----------
@@ -432,12 +436,31 @@ class NewmeanDetector:
 
         The file holds a hash of each cached text plus (start, end, type) spans: no text and no
         matched values. It is tied to the detector settings and newmean-pii version, so any change
-        discards it. An unreadable or inconsistent file is ignored whole. Mode 0600.
+        discards it. An unreadable file, or one with a bad header, is ignored whole; a single invalid or
+        oversized (over 1,000,000 chars) entry is skipped and the rest is kept. Mode 0600.
+
+        Privacy and threat model: the file reveals PII types, positions and lengths, plus an unsalted
+        hash of each cached text (someone who can guess a text can confirm it was scanned). It sits in the
+        state dir next to the vault, with the same 0600 protection. The settings fingerprint guards against
+        accidents, not attackers: it is not a MAC. Anyone who can write the state dir could craft entries
+        that make a hit mask the wrong spans, but that access already allows editing the vault itself.
+        Call this once, before any find(); a later call replaces the in-memory cache with the file's.
         """
         if not (self.cache_entries and self.cache_persist) or not path:
             return
         self._cache_path = path
+        self._clean_stale_tmp(path)
         self._load_cache_file()
+
+    @staticmethod
+    def _clean_stale_tmp(path: str) -> None:
+        """Remove ``<path>.tmp.<pid>`` leftovers from a crash between write and rename."""
+        import glob
+        for stale in glob.glob(glob.escape(path) + ".tmp.*"):
+            try:
+                os.unlink(stale)
+            except OSError:
+                pass
 
     def _load_cache_file(self) -> None:
         try:
@@ -449,17 +472,23 @@ class NewmeanDetector:
             loaded: "OrderedDict[bytes, tuple]" = OrderedDict()
             chars = 0
             for ent in d["entries"][-self.cache_entries:]:
-                hx, n, spans = ent
-                if (type(hx) is not str or len(hx) != 32 or type(n) is not int or not 1 <= n <= 1_000_000
-                        or not isinstance(spans, list)):
-                    return
-                clean = []
-                for a, b, t in spans:
-                    if (type(a) is not int or type(b) is not int or type(t) is not str
-                            or not 0 <= a < b <= n or not 0 < len(t) <= 32):
-                        return
-                    clean.append((a, b, t))
-                loaded[bytes.fromhex(hx)] = (tuple(clean), n)
+                try:
+                    hx, n, spans = ent
+                    if (type(hx) is not str or len(hx) != 32 or type(n) is not int or not 1 <= n <= 1_000_000
+                            or not isinstance(spans, list)):
+                        continue
+                    clean = []
+                    for a, b, t in spans:
+                        if (type(a) is not int or type(b) is not int or type(t) is not str
+                                or not 0 <= a < b <= n or not 0 < len(t) <= 32):
+                            raise ValueError("bad span")
+                        clean.append((a, b, t))
+                    key = bytes.fromhex(hx)
+                except (ValueError, TypeError):
+                    continue  # skip this entry only
+                if key in loaded:
+                    chars -= loaded.pop(key)[1]
+                loaded[key] = (tuple(clean), n)
                 chars += n
             if chars > self._CACHE_MAX_CHARS:
                 return
@@ -474,14 +503,26 @@ class NewmeanDetector:
         if not path:
             return
         with self._cache_lock:
-            ents = [[k.hex(), n, [list(sp) for sp in spans]] for k, (spans, n) in self._cache.items()]
+            ents = [[k.hex(), n, [list(sp) for sp in spans]] for k, (spans, n) in self._cache.items()
+                    if n <= 1_000_000]  # the loader skips longer ones, so do not write them
         try:
             with self._cache_io_lock:
                 tmp = "%s.tmp.%d" % (path, os.getpid())
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"v": self._CACHE_FILE_VERSION, "fp": self._cache_fingerprint(), "entries": ents}, fh)
-                os.replace(tmp, path)
+                try:
+                    os.unlink(tmp)  # never reuse a leftover file (it would keep its old mode)
+                except FileNotFoundError:
+                    pass
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        json.dump({"v": self._CACHE_FILE_VERSION, "fp": self._cache_fingerprint(), "entries": ents}, fh)
+                    os.replace(tmp, path)
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
         except OSError:
             pass  # the cache is an optimization; a failed save changes nothing else
 

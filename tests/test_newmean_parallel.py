@@ -234,3 +234,68 @@ def test_persist_off_by_default(tmp_path):
     d.attach_cache_file(str(f))
     d.find("word " * 300)
     assert not f.exists()
+
+
+def test_persist_oversized_entry_skipped_not_whole_file(tmp_path):
+    import json
+    f = tmp_path / "c.json"
+    t1 = "word " * 300 + "[[Ann Example]]"
+    t2 = "other " * 300 + "[[Bob Example]]"
+    d1, _ = _persist_det(f); d1.find(t1); d1.find(t2)
+    doc = json.loads(f.read_text())
+    doc["entries"].insert(0, ["0" * 32, 1_500_000, [[0, 3, "NAME"]]])   # oversized entry first
+    doc["entries"].insert(1, ["zz", 5, []])                              # malformed entry
+    f.write_text(json.dumps(doc))
+    d2, r2 = _persist_det(f)
+    d2.find(t1); d2.find(t2)
+    assert r2.calls == 0                                                 # the good entries survived
+
+
+def test_persist_does_not_write_oversized_texts(tmp_path):
+    import json
+    f = tmp_path / "c.json"
+    big = ("word " * 250_000) + "[[Ann Example]]"                        # over 1M chars
+    d1, r1 = _persist_det(f)
+    d1.find(big); d1.find("word " * 300)
+    doc = json.loads(f.read_text())
+    assert all(e[1] <= 1_000_000 for e in doc["entries"]) and len(doc["entries"]) == 1
+
+
+def test_persist_saves_only_when_stored(tmp_path):
+    f = tmp_path / "c.json"
+    t = "word " * 300 + "[[Ann Example]]"
+    d, _ = _persist_det(f)
+    saves = []
+    orig = d._save_cache_file
+    d._save_cache_file = lambda: (saves.append(1), orig())
+    d.find(t); d.find(t); d.find(t)               # one miss, two hits
+    assert len(saves) == 1
+
+
+def test_persist_stale_tmp_files_cleaned(tmp_path):
+    f = tmp_path / "c.json"
+    stale = tmp_path / "c.json.tmp.99999"
+    stale.write_text("junk")
+    other = tmp_path / "keep.txt"; other.write_text("x")
+    d, _ = _persist_det(f)
+    assert not stale.exists() and other.exists()
+    d.find("word " * 300)
+    assert [p.name for p in tmp_path.iterdir() if ".tmp." in p.name] == []
+
+
+def test_persist_with_parallel_and_threads(tmp_path):
+    import threading, json
+    f = tmp_path / "c.json"
+    texts = [("t%d " % i) * 600 + "[[Ann Example]]" for i in range(6)]
+    d, r = _persist_det(f, parallel_workers=4, parallel_min_chars=1024)
+    outs = {}
+    def work(i):
+        outs[i] = d.find(texts[i % 6])
+    ths = [threading.Thread(target=work, args=(i,)) for i in range(24)]
+    [t.start() for t in ths]; [t.join() for t in ths]
+    doc = json.loads(f.read_text())                # file is valid and complete
+    assert len(doc["entries"]) == 6
+    d2, r2 = _persist_det(f, parallel_workers=4, parallel_min_chars=1024)
+    for i in range(6):
+        assert d2.find(texts[i]) == outs[i]
+    assert r2.calls == 0

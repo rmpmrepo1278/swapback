@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **`newmean.cache_persist`** (opt-in, default off, needs `cache_entries` > 0). Keeps the scan cache in `<state_dir>/newmean_cache.json` across restarts, so the first large request after a restart skips the model pass (a 154KB agent request went from about 13-15s cold to about 2-3s). Not used with a `:memory:` vault. The file holds a hash of each cached text and (start, end, type) spans: no text and no matched values, mode 0600, written atomically. It is discarded on any detector-setting or newmean-pii version change, or if its header is bad; a single invalid or over-1,000,000-char entry is skipped and the rest kept. Stale `.tmp.<pid>` files are removed at start. Saved only when a new entry was stored.
+- Privacy and threat model: the file reveals PII types, positions and lengths, and an unsalted hash of each cached text (a guessed text can be confirmed). It sits beside the vault with the same 0600 protection. The settings fingerprint guards against accidents, not attackers (it is not a MAC); someone who can write the state dir could craft entries that mask the wrong spans, but that access already allows editing the vault.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added
