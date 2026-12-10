@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-09
+
+### Added
+- **`newmean.parallel_workers` and `newmean.parallel_min_chars`** (opt-in, default 1 worker = unchanged). Inputs of `parallel_min_chars` (default 16000) or more are split into up to `parallel_workers` (1-8) chunks read with 2048 chars of context on each side and scanned on parallel threads; a chunk keeps a span when its midpoint falls in the chunk, spans cut by a window edge are re-read in a growing window, and more than 32 such spans falls back to one serial pass. About 3x faster on 150KB inputs; measured recall on planted values was 0-6 of about 400 lower than the serial scan, so it is off unless you set it. newmean-pii documents that a redactor can be shared between threads.
+- **`newmean.cache_entries` and `newmean.cache_min_chars`** (opt-in, default 0 = off). A bounded in-memory scan cache for repeated large texts such as an agent's system prompt and tool schemas: up to `cache_entries` (0-1024) inputs of `cache_min_chars` (default 2000) or more, 8M input chars in total. Same text, same spans, no model pass on a repeat. Only offsets and types are stored; values are re-sliced from the caller's text. Memory only, never on disk.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added
