@@ -151,7 +151,7 @@ def normalize_config(value: Any) -> dict[str, Any] | None:
         pool_size = opts.get("pool_size", 1)
         if type(pool_size) is not int or not 1 <= pool_size <= 2:
             raise ValueError("newmean.pool_size must be an integer from 1 to 2")
-        pw = opts.get("parallel_workers", 4)
+        pw = opts.get("parallel_workers", 1)
         if type(pw) is not int or not 1 <= pw <= 8:
             raise ValueError("newmean.parallel_workers must be an integer from 1 to 8")
         pmc = opts.get("parallel_min_chars", 16000)
@@ -238,7 +238,7 @@ class NewmeanDetector:
         label_map: Mapping[str, str] | None = None,
         redactor: Any = None,
         pool_size: int = 1,
-        parallel_workers: int = 4,
+        parallel_workers: int = 1,
         parallel_min_chars: int = 16000,
     ) -> None:
         if type(pool_size) is not int or not 1 <= pool_size <= 2:
@@ -252,6 +252,8 @@ class NewmeanDetector:
         self.pool_size = pool_size
         self.parallel_workers = parallel_workers
         self.parallel_min_chars = parallel_min_chars
+        self._executor = None
+        self._exec_lock = threading.Lock()
         self._pool = None
         size_norm = str(size).strip().lower()
         if size_norm not in VALID_SIZES:
@@ -384,48 +386,100 @@ class NewmeanDetector:
             out.append((s, e, self.map_label(lbl), text[s:e]))
         return out
 
-    _PARALLEL_OVERLAP = 512  # context chars read beyond each chunk boundary on both sides
+    _PARALLEL_OVERLAP = 2048  # context chars read past each chunk edge
+    _PARALLEL_MAX_REPAIRS = 32
 
     def _parallel_chunks(self, n: int) -> list[tuple[int, int, int, int]]:
         """Split ``n`` chars into (read_start, read_end, emit_start, emit_end) chunks.
 
-        Emit ranges partition [0, n); read ranges extend up to _PARALLEL_OVERLAP chars past
-        each side for model context. A span is kept only by the chunk whose emit range holds
-        its start, so every span is reported exactly once.
+        Emit ranges partition [0, n); each read range extends _PARALLEL_OVERLAP chars past its
+        emit range. Returns [] when fewer than two chunks of parallel_min_chars fit (run serial).
         """
-        nchunks = max(2, min(self.parallel_workers, n // max(1, self.parallel_min_chars)))
+        nchunks = min(self.parallel_workers, n // max(1, self.parallel_min_chars))
+        if nchunks < 2:
+            return []
         base = n // nchunks
-        cuts = [i * base for i in range(1, nchunks)]
-        bounds = [0] + cuts + [n]
+        bounds = [0] + [i * base for i in range(1, nchunks)] + [n]
         out = []
         for k in range(nchunks):
             es, ee = bounds[k], bounds[k + 1]
-            rs, re_ = max(0, es - self._PARALLEL_OVERLAP), min(n, ee + self._PARALLEL_OVERLAP)
-            out.append((rs, re_, es, ee))
+            out.append((max(0, es - self._PARALLEL_OVERLAP), min(n, ee + self._PARALLEL_OVERLAP), es, ee))
         return out
 
-    def _detect_parallel(self, redactor: Any, text: str) -> list[Any]:
-        """detect() over chunks of ``text`` run on parallel threads; merged span list.
+    def _get_executor(self) -> ThreadPoolExecutor:
+        ex = self._executor
+        if ex is None:
+            with self._exec_lock:
+                ex = self._executor
+                if ex is None:
+                    ex = self._executor = ThreadPoolExecutor(
+                        max_workers=self.parallel_workers, thread_name_prefix="swapback-newmean")
+        return ex
 
-        newmean-pii's Rust core releases the GIL and handles concurrent detect() on one
-        redactor (measured: 2 threads, one instance, 1.99x, identical results), so the
-        per-instance lock is deliberately not held across the chunk calls - holding it
-        would serialize the chunks and erase the speedup.
+    def _detect_parallel(self, redactor: Any, text: str) -> list[Any]:
+        """detect() over chunks of ``text`` on parallel threads; merged span list.
+
+        Thread safety: newmean-pii documents that a redactor can be shared between threads (model
+        immutable, GIL released while it runs; newmean_pii 1.6.1 _redactor.py and README), so the
+        chunks share one instance and the per-instance lock is not held across them.
+
+        A chunk keeps a span when the span's midpoint lies in its emit range. A span that touches
+        the edge of the window a chunk read (not the edge of the whole text) may have been cut by
+        that edge, so it is re-read in a window grown around it until it is whole. More than
+        _PARALLEL_MAX_REPAIRS such spans falls back to one serial pass, the exact old result.
         """
         n = len(text)
         chunks = self._parallel_chunks(n)
+        if not chunks:
+            with self._lock:
+                return list(redactor.detect(text))
 
-        def one(chunk: tuple[int, int, int, int]) -> list[Any]:
+        def one(chunk: tuple[int, int, int, int]) -> tuple[list[Any], list[tuple[int, int]]]:
             rs, re_, es, ee = chunk
-            return [SimpleNamespace(start=rs + int(sp.start), end=rs + int(sp.end), label=sp.label)
-                    for sp in redactor.detect(text[rs:re_])
-                    if es <= rs + int(sp.start) < ee]
+            wlen = re_ - rs
+            keep: list[Any] = []
+            clipped: list[tuple[int, int]] = []
+            for sp in redactor.detect(text[rs:re_]):
+                a, b = int(sp.start), int(sp.end)
+                if (rs > 0 and a == 0) or (re_ < n and b == wlen):
+                    clipped.append((rs + a, rs + b))
+                    continue
+                if es <= rs + (a + b) // 2 < ee:
+                    keep.append(SimpleNamespace(start=rs + a, end=rs + b, label=sp.label))
+            return keep, clipped
 
-        if len(chunks) == 1:
-            return one(chunks[0])
-        with ThreadPoolExecutor(max_workers=len(chunks)) as ex:
-            parts = list(ex.map(one, chunks))
-        return [sp for part in parts for sp in part]
+        ex = self._get_executor()
+        parts = list(ex.map(one, chunks))
+        spans = [sp for keep, _ in parts for sp in keep]
+        todo = sorted({c for _, cl in parts for c in cl})
+        if len(todo) > self._PARALLEL_MAX_REPAIRS:
+            with self._lock:
+                return list(redactor.detect(text))
+        seen: set[tuple[int, int, str]] = {(sp.start, sp.end, str(sp.label)) for sp in spans}
+        for cs, ce in todo:
+            span_len = max(ce - cs, 1)
+            reach = max(self._PARALLEL_OVERLAP, span_len)
+            while True:
+                ws = max(0, cs - self._PARALLEL_OVERLAP)
+                we = min(n, ce + reach)
+                found = redactor.detect(text[ws:we])
+                wl = we - ws
+                hit = [sp for sp in found
+                       if ws + int(sp.end) > cs and ws + int(sp.start) < ce
+                       and not ((we < n and int(sp.end) == wl) or (ws > 0 and int(sp.start) == 0))]
+                grown = [sp for sp in found
+                         if ws + int(sp.end) > cs and ws + int(sp.start) < ce
+                         and we < n and int(sp.end) == wl]
+                if not grown or we >= n:
+                    for sp in (hit or [x for x in found if ws + int(x.end) > cs and ws + int(x.start) < ce]):
+                        key = (ws + int(sp.start), ws + int(sp.end), str(sp.label))
+                        if key not in seen:
+                            seen.add(key)
+                            spans.append(SimpleNamespace(start=key[0], end=key[1], label=sp.label))
+                    break
+                reach *= 2
+        spans.sort(key=lambda x: (x.start, x.end))
+        return spans
 
     def __call__(self, text: str) -> list[tuple[int, int, str, str]]:
         return self.find(text)
@@ -456,6 +510,9 @@ class NewmeanDetector:
         }
 
     def close(self) -> None:
+        ex, self._executor = self._executor, None
+        if ex is not None:
+            ex.shutdown(wait=True)
         if self._pool is not None:
             self._pool.close()
             return
