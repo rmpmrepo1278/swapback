@@ -69,6 +69,7 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "parallel_min_chars",
         "cache_entries",
         "cache_min_chars",
+        "cache_chunk_chars",
         "cache_persist",
     }
 )
@@ -170,6 +171,9 @@ def normalize_config(value: Any) -> dict[str, Any] | None:
         cmc = opts.get("cache_min_chars", 2000)
         if type(cmc) is not int or not 256 <= cmc <= 1000000:
             raise ValueError("newmean.cache_min_chars must be an integer from 256 to 1000000")
+        ccc = opts.get("cache_chunk_chars", 0)
+        if type(ccc) is not int or (ccc != 0 and not 500 <= ccc <= 200000):
+            raise ValueError("newmean.cache_chunk_chars must be 0 (off) or an integer from 500 to 200000")
         if "cache_persist" in opts and type(opts["cache_persist"]) is not bool:
             raise ValueError("newmean.cache_persist must be true or false")
         if "sensitivity" in opts and opts["sensitivity"] is not None:
@@ -257,6 +261,7 @@ class NewmeanDetector:
         parallel_min_chars: int = 16000,
         cache_entries: int = 0,
         cache_min_chars: int = 2000,
+        cache_chunk_chars: int = 0,
         cache_persist: bool = False,
     ) -> None:
         if type(pool_size) is not int or not 1 <= pool_size <= 2:
@@ -277,6 +282,7 @@ class NewmeanDetector:
         self.cache_entries = cache_entries
         self.cache_min_chars = cache_min_chars
         self.cache_persist = bool(cache_persist)
+        self.cache_chunk_chars = int(cache_chunk_chars)
         self._cache_path: str | None = None
         self._cache_io_lock = threading.Lock()
         self._cache: "OrderedDict[bytes, tuple]" = OrderedDict()
@@ -396,6 +402,48 @@ class NewmeanDetector:
             return []
         if not self.cache_entries or len(text) < self.cache_min_chars:
             return self._find_uncached(text)
+        if self.cache_chunk_chars and len(text) >= 2 * self.cache_chunk_chars:
+            return self._find_chunked(text)
+        return self._find_keyed(text)
+
+    @staticmethod
+    def _split_lines(text: str, target: int) -> list[tuple[int, str]]:
+        """Split ``text`` at line breaks into chunks of about ``target`` chars.
+
+        Cut points depend on the line content (a hash of the line), not on the running offset, so changing a few
+        lines moves only the chunks next to them and the rest keep their cache keys."""
+        out: list[tuple[int, str]] = []
+        start = pos = 0
+        n = len(text)
+        while pos < n:
+            nl = text.find("\n", pos)
+            end = n if nl < 0 else nl + 1
+            line = text[pos:end]
+            size = end - start
+            cut = end >= n
+            if not cut and size >= target // 2:
+                h = hashlib.blake2b(line.encode("utf-8", "surrogatepass"), digest_size=2).digest()
+                cut = h[0] % 4 == 0 or size >= 2 * target
+            if cut:
+                out.append((start, text[start:end]))
+                start = end
+            pos = end
+        if start < n:
+            out.append((start, text[start:]))
+        return out
+
+    def _find_chunked(self, text: str) -> list[tuple[int, int, str, str]]:
+        """Scan only the chunks not seen before; a prompt that changes a few lines rescans a few chunks.
+
+        Chunks end at line breaks, so a span that crosses a line break is not detected here; that and the loss of
+        cross-chunk context are why this is opt-in (cache_chunk_chars) and covered by a recall test."""
+        out: list[tuple[int, int, str, str]] = []
+        for off, chunk in self._split_lines(text, self.cache_chunk_chars):
+            for a, b, ty, _v in self._find_keyed(chunk):
+                out.append((a + off, b + off, ty, text[a + off:b + off]))
+        return out
+
+    def _find_keyed(self, text: str) -> list[tuple[int, int, str, str]]:
         key = hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
         with self._cache_lock:
             hit = self._cache.get(key)
