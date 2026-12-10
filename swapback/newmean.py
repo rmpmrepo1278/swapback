@@ -9,6 +9,8 @@ vault persistence, streaming restore, egress tool policies, and fail-closed chec
 """
 from __future__ import annotations
 
+import json
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -67,6 +69,7 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "parallel_min_chars",
         "cache_entries",
         "cache_min_chars",
+        "cache_persist",
     }
 )
 
@@ -167,6 +170,8 @@ def normalize_config(value: Any) -> dict[str, Any] | None:
         cmc = opts.get("cache_min_chars", 2000)
         if type(cmc) is not int or not 256 <= cmc <= 1000000:
             raise ValueError("newmean.cache_min_chars must be an integer from 256 to 1000000")
+        if "cache_persist" in opts and type(opts["cache_persist"]) is not bool:
+            raise ValueError("newmean.cache_persist must be true or false")
         if "sensitivity" in opts and opts["sensitivity"] is not None:
             sens = opts["sensitivity"]
             if isinstance(sens, bool):
@@ -252,6 +257,7 @@ class NewmeanDetector:
         parallel_min_chars: int = 16000,
         cache_entries: int = 0,
         cache_min_chars: int = 2000,
+        cache_persist: bool = False,
     ) -> None:
         if type(pool_size) is not int or not 1 <= pool_size <= 2:
             raise ValueError("pool_size must be an integer from 1 to 2")
@@ -270,6 +276,9 @@ class NewmeanDetector:
         self.parallel_min_chars = parallel_min_chars
         self.cache_entries = cache_entries
         self.cache_min_chars = cache_min_chars
+        self.cache_persist = bool(cache_persist)
+        self._cache_path: str | None = None
+        self._cache_io_lock = threading.Lock()
         self._cache: "OrderedDict[bytes, tuple]" = OrderedDict()
         self._cache_chars = 0
         self._cache_lock = threading.Lock()
@@ -389,7 +398,7 @@ class NewmeanDetector:
         key = hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
         with self._cache_lock:
             hit = self._cache.get(key)
-            if hit is not None:
+            if hit is not None and all(b <= len(text) for _a, b, _t in hit[0]):
                 self._cache.move_to_end(key)
                 # rebuild the values from this call's own text: nothing PII-bearing is kept
                 return [(a, b, t, text[a:b]) for a, b, t in hit[0]]
@@ -401,7 +410,80 @@ class NewmeanDetector:
             while self._cache and (len(self._cache) > self.cache_entries or self._cache_chars > self._CACHE_MAX_CHARS):
                 _k, (_v, n) = self._cache.popitem(last=False)
                 self._cache_chars -= n
+        self._save_cache_file()
         return out
+
+    # disk persistence of the scan cache (offsets and types only; never text or values) ----------
+    _CACHE_FILE_VERSION = 1
+
+    def _cache_fingerprint(self) -> str:
+        try:
+            ver = getattr(_import_newmean(), "__version__", "?")
+        except ImportError:
+            ver = "injected"
+        cfg = [self._CACHE_FILE_VERSION, str(ver), self.size, self.variant, self.sensitivity, self.labels,
+               self.regex, self.keep_emoji, self.whole_words, self.strict_short_names,
+               self.allow, self.block, self.lists_id, sorted(self.label_map.items()),
+               self._redactor is not None and not self._owns_redactor]
+        return hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()
+
+    def attach_cache_file(self, path: str) -> None:
+        """Keep the scan cache in ``path`` across restarts (needs cache_entries > 0 and cache_persist).
+
+        The file holds a hash of each cached text plus (start, end, type) spans: no text and no
+        matched values. It is tied to the detector settings and newmean-pii version, so any change
+        discards it. An unreadable or inconsistent file is ignored whole. Mode 0600.
+        """
+        if not (self.cache_entries and self.cache_persist) or not path:
+            return
+        self._cache_path = path
+        self._load_cache_file()
+
+    def _load_cache_file(self) -> None:
+        try:
+            with open(self._cache_path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if (not isinstance(d, dict) or d.get("v") != self._CACHE_FILE_VERSION
+                    or d.get("fp") != self._cache_fingerprint() or not isinstance(d.get("entries"), list)):
+                return
+            loaded: "OrderedDict[bytes, tuple]" = OrderedDict()
+            chars = 0
+            for ent in d["entries"][-self.cache_entries:]:
+                hx, n, spans = ent
+                if (type(hx) is not str or len(hx) != 32 or type(n) is not int or not 1 <= n <= 1_000_000
+                        or not isinstance(spans, list)):
+                    return
+                clean = []
+                for a, b, t in spans:
+                    if (type(a) is not int or type(b) is not int or type(t) is not str
+                            or not 0 <= a < b <= n or not 0 < len(t) <= 32):
+                        return
+                    clean.append((a, b, t))
+                loaded[bytes.fromhex(hx)] = (tuple(clean), n)
+                chars += n
+            if chars > self._CACHE_MAX_CHARS:
+                return
+        except (OSError, ValueError, TypeError):
+            return
+        with self._cache_lock:
+            self._cache = loaded
+            self._cache_chars = chars
+
+    def _save_cache_file(self) -> None:
+        path = self._cache_path
+        if not path:
+            return
+        with self._cache_lock:
+            ents = [[k.hex(), n, [list(sp) for sp in spans]] for k, (spans, n) in self._cache.items()]
+        try:
+            with self._cache_io_lock:
+                tmp = "%s.tmp.%d" % (path, os.getpid())
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump({"v": self._CACHE_FILE_VERSION, "fp": self._cache_fingerprint(), "entries": ents}, fh)
+                os.replace(tmp, path)
+        except OSError:
+            pass  # the cache is an optimization; a failed save changes nothing else
 
     def _find_uncached(self, text: str) -> list[tuple[int, int, str, str]]:
         if not text:

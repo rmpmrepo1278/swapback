@@ -189,3 +189,48 @@ def test_cache_wired_for_pool(monkeypatch):
     a = d.find(t)
     n = r.calls
     assert n >= 1 and d.find(t) == a and r.calls == n
+
+
+def _persist_det(path, **kw):
+    r = Counting()
+    d = NewmeanDetector(redactor=r, cache_entries=8, cache_min_chars=256, cache_persist=True, **kw)
+    d.attach_cache_file(str(path))
+    return d, r
+
+
+def test_persist_roundtrip_and_no_values_on_disk(tmp_path):
+    import os, stat
+    f = tmp_path / "c.json"
+    t = "word " * 300 + "[[Ann Example]]"
+    d1, r1 = _persist_det(f)
+    a = d1.find(t)
+    assert r1.calls == 1 and f.exists()
+    assert "Ann Example" not in f.read_text() and "word word" not in f.read_text()
+    assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
+    d2, r2 = _persist_det(f)               # "restart"
+    assert d2.find(t) == a and r2.calls == 0
+
+
+def test_persist_ignored_on_setting_change_corrupt_or_tampered(tmp_path):
+    f = tmp_path / "c.json"
+    t = "word " * 300 + "[[Ann Example]]"
+    d1, _ = _persist_det(f); d1.find(t)
+    d2, r2 = _persist_det(f, sensitivity=0.5)       # different settings: file discarded
+    d2.find(t); assert r2.calls == 1
+    d1.find(t)                                      # rewrite a valid file for the next checks
+    f.write_text("{not json")
+    d3, r3 = _persist_det(f); d3.find(t); assert r3.calls == 1
+    good = _persist_det(tmp_path / "g.json")[0]; good.find(t)
+    import json
+    doc = json.loads((tmp_path / "g.json").read_text())
+    doc["entries"][0][2][0][1] = 10_000_000          # span past the text
+    f.write_text(json.dumps(doc))
+    d4, r4 = _persist_det(f); d4.find(t); assert r4.calls == 1
+
+
+def test_persist_off_by_default(tmp_path):
+    f = tmp_path / "c.json"
+    d = NewmeanDetector(redactor=Counting(), cache_entries=8, cache_min_chars=256)
+    d.attach_cache_file(str(f))
+    d.find("word " * 300)
+    assert not f.exists()

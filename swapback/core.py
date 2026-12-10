@@ -1264,6 +1264,8 @@ class Scrubber:
             if nm is not None:
                 self.newmean_detector = nm
                 self.extra_detectors.append(nm)
+                if self.sdir and hasattr(nm, "attach_cache_file"):
+                    nm.attach_cache_file(os.path.join(self.sdir, "newmean_cache.json"))
 
     # vault ---------------------------------------------------------
     def _load_vault(self):
