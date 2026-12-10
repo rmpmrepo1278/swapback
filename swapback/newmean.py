@@ -502,11 +502,12 @@ class NewmeanDetector:
         path = self._cache_path
         if not path:
             return
-        with self._cache_lock:
-            ents = [[k.hex(), n, [list(sp) for sp in spans]] for k, (spans, n) in self._cache.items()
-                    if n <= 1_000_000]  # the loader skips longer ones, so do not write them
         try:
             with self._cache_io_lock:
+                # snapshot inside the io lock: writes then land in snapshot order, so the last write is the newest
+                with self._cache_lock:
+                    ents = [[k.hex(), n, [list(sp) for sp in spans]] for k, (spans, n) in self._cache.items()
+                            if n <= 1_000_000]  # the loader skips longer ones, so do not write them
                 tmp = "%s.tmp.%d" % (path, os.getpid())
                 try:
                     os.unlink(tmp)  # never reuse a leftover file (it would keep its old mode)
