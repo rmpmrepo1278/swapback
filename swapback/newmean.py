@@ -380,7 +380,7 @@ class NewmeanDetector:
 
         With cache_entries > 0, an input of cache_min_chars or more that was scanned before returns
         the same spans without a model pass (a detector's settings are fixed, so the same text
-        always gives the same spans). Memory only; never written to disk.
+        always gives the same spans). Only offsets and types are kept (values are re-sliced from the caller's text), in memory, never on disk.
         """
         if not text:
             return []
@@ -391,11 +391,12 @@ class NewmeanDetector:
             hit = self._cache.get(key)
             if hit is not None:
                 self._cache.move_to_end(key)
-                return list(hit[0])
+                # rebuild the values from this call's own text: nothing PII-bearing is kept
+                return [(a, b, t, text[a:b]) for a, b, t in hit[0]]
         out = self._find_uncached(text)
         with self._cache_lock:
             if key not in self._cache:
-                self._cache[key] = (tuple(out), len(text))
+                self._cache[key] = (tuple((a, b, t) for a, b, t, _v in out), len(text))
                 self._cache_chars += len(text)
             while self._cache and (len(self._cache) > self.cache_entries or self._cache_chars > self._CACHE_MAX_CHARS):
                 _k, (_v, n) = self._cache.popitem(last=False)

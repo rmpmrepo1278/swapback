@@ -114,3 +114,78 @@ def test_cache_default_off_and_validation():
             NewmeanDetector(redactor=Fake(), **kw); assert False
         except ValueError:
             pass
+
+
+def test_cache_stores_no_pii_values():
+    d = NewmeanDetector(redactor=Counting(), cache_entries=4, cache_min_chars=256)
+    t = "word " * 200 + "[[Ann Example]]"
+    out = d.find(t)
+    assert out[0][3] == "[[Ann Example]]"
+    for _k, (spans, _n) in d._cache.items():
+        for sp in spans:
+            assert len(sp) == 3 and all(not isinstance(x, str) or x.isupper() for x in sp)
+    # a different text with the same hash domain is never mixed: hit re-slices from the caller's text
+    assert d.find(t)[0][3] == "[[Ann Example]]"
+
+
+def test_cache_concurrent_hits_agree():
+    import threading
+    r = Counting()
+    d = NewmeanDetector(redactor=r, cache_entries=8, cache_min_chars=256)
+    texts = ["t%d " % i * 150 + "[[P%d Example]]" % i for i in range(5)]
+    want = {t: NewmeanDetector(redactor=Fake()).find(t) for t in texts}
+    errs = []
+
+    def work():
+        for _ in range(200):
+            for t in texts:
+                if d.find(t) != want[t]:
+                    errs.append(t)
+    th = [threading.Thread(target=work) for _ in range(8)]
+    [x.start() for x in th]; [x.join() for x in th]
+    assert not errs
+    assert len(d._cache) <= 8
+
+
+def test_cache_char_cap_evicts():
+    d = NewmeanDetector(redactor=Counting(), cache_entries=100, cache_min_chars=256)
+    d._CACHE_MAX_CHARS = 2500
+    for i in range(10):
+        d.find(("x%d " % i) * 400)          # ~1200 chars each
+    assert d._cache_chars <= 2500
+    assert 1 <= len(d._cache) <= 2
+
+
+def test_repair_overflow_falls_back_to_serial():
+    r = Counting()
+    d = NewmeanDetector(redactor=r, parallel_workers=2, parallel_min_chars=1024)
+    d._PARALLEL_MAX_REPAIRS = 0
+    n, vlen = 100000, 5000          # longer than the overlap, so both chunks clip it
+    start = n // 2 - vlen // 2
+    text = ("word " * n)[:start] + "[[" + "y" * vlen + "]]" + ("word " * n)[: n - start - vlen - 4]
+    out = d.find(text)
+    assert [(a, b) for a, b, _t, _v in out] == [(start, start + vlen + 4)]
+    assert r.calls == 3                       # two chunk reads, then one whole-text serial pass
+
+
+def test_cache_with_parallel_combined():
+    r = Counting()
+    d = NewmeanDetector(redactor=r, parallel_workers=2, parallel_min_chars=1024,
+                        cache_entries=4, cache_min_chars=2000)
+    text = ("word " * 20000)[:50000] + "[[Ann Example]]" + " tail" * 100
+    a = d.find(text)
+    calls = r.calls
+    assert calls >= 2
+    assert d.find(text) == a and r.calls == calls
+
+
+def test_cache_wired_for_pool(monkeypatch):
+    import swapback.newmean as N
+    r = Counting()
+    monkeypatch.setattr(N, "_import_newmean", lambda: object())
+    monkeypatch.setattr(N.NewmeanDetector, "_create_redactor", lambda self: r)
+    d = N.NewmeanDetector(pool_size=2, cache_entries=4, cache_min_chars=256)
+    t = "word " * 200 + "[[Ann Example]]"
+    a = d.find(t)
+    n = r.calls
+    assert n >= 1 and d.find(t) == a and r.calls == n
