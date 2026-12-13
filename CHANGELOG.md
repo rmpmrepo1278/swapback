@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
 ### Added
 - **Docker image + compose + GHCR workflow.** Non-root, read-only rootfs, config/vault mounted, published on host loopback only. See `docs/docker.md`.
 - **`swapback setup hermes`** (verified daily by the maintainer) and **config-only `swapback setup codex` / `swapback setup cursor`**, labelled as not yet run end to end in setup output and docs. Cursor setup writes GUI steps; it does not edit Cursor's settings storage.
