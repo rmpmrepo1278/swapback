@@ -2981,7 +2981,7 @@ _COMMANDS = (
      "Write swapback.yaml, known.yaml and private_terms.example.yaml into the current directory (or --dir) from the example files shipped with "
      "the package, with 0600 permissions. Existing files are left alone unless --force. Edit known.yaml (or build it "
      "with `swapback known init`), then run `swapback check-config`."),
-    ("setup", "configure a coding agent to use the proxy (verified harnesses only)",
+    ("setup", "configure a coding agent to use the proxy",
      "Write the provider config that points a coding agent at the local swapback proxy: `swapback setup opencode` "
      "writes opencode.json in the current directory and, if there is no swapback.yaml yet, the starter files too. "
      "A harness is offered only after an end-to-end run through the proxy. Project-local by default; --global "
@@ -2991,6 +2991,10 @@ _COMMANDS = (
      "send one plain, one streamed and one tool-call request with made-up personal data, and show what your app "
      "sent, what the model received and what came back. Needs no config, no API key and no network; writes only "
      "to a temporary directory it removes. Exits 1 if the model saw a real value or the reply was not restored."),
+    ("mcp", "run the MCP server on stdio (swap_text / restore_text / swap_stats tools)",
+     "Run a Model Context Protocol server on stdin/stdout (newline-delimited JSON-RPC, no network port) "
+     "exposing swap_text, restore_text and swap_stats, using the same config and vault as the proxy. "
+     "Register it only with MCP clients you trust on your own machine: restore_text returns real values."),
     ("scrub-file", "scrub one request JSON locally and print counts and time",
      "Scrub one OpenAI-style request JSON file locally (nothing is sent anywhere) and print the counts per type and "
      "the time it took. Never prints a value."),
@@ -3026,7 +3030,9 @@ def init_files(d=".", force=False):
     return 0
 
 
-_SETUP_HARNESSES = ("claude-code", "opencode")      # a harness joins only after an end-to-end run through the proxy
+_SETUP_HARNESSES = ("claude-code", "hermes", "opencode")  # verified end to end through the proxy
+_SETUP_CONFIG_ONLY = ("codex", "cursor")   # config written from the harness's documented format, NOT yet run
+                                           # end to end here; setup output and docs say so plainly
 
 
 def _write_0600(path, text):
@@ -3075,11 +3081,14 @@ def setup_harness(harness, d=".", port=8787, upstream=None, global_=False, force
     with global_ it merges into the global config of the harness instead (existing settings kept, a .bak copy made
     first). API keys are never written to a file: the printed next steps say what to export. Prints what it did
     (paths and next steps, never a value); returns an exit code."""
-    if harness not in _SETUP_HARNESSES:
-        print("swapback: error: no verified setup for %r yet (verified: %s)" % (harness, ", ".join(_SETUP_HARNESSES)),
-              file=sys.stderr)
+    if harness not in _SETUP_HARNESSES + _SETUP_CONFIG_ONLY:
+        print("swapback: error: no setup for %r yet (verified: %s; config-only: %s)"
+              % (harness, ", ".join(_SETUP_HARNESSES), ", ".join(_SETUP_CONFIG_ONLY)), file=sys.stderr)
         return 2
     done = {}
+    if harness in _SETUP_CONFIG_ONLY:
+        done["verification"] = ("config-only: written from the documented config format, not yet run end to end "
+                                "through the proxy here; verify with `swapback canary` and one real prompt")
     if harness == "claude-code":
         if global_:
             gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".claude")
@@ -3107,6 +3116,113 @@ def setup_harness(harness, d=".", port=8787, upstream=None, global_=False, force
         nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
                "start the proxy: swapback-proxy",
                "export ANTHROPIC_AUTH_TOKEN=<your provider key> (setup never writes keys), then run: claude"]
+    elif harness == "hermes":
+        # Hermes Agent: model.provider=custom + model.base_url in config.yaml
+        # (~/.hermes/config.yaml globally). Verified daily by the maintainer.
+        if global_:
+            gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".hermes")
+        else:
+            _starter_files(d, upstream, done)
+            gdir = d
+        os.makedirs(gdir, exist_ok=True)
+        target = os.path.join(gdir, "config.yaml")
+        cur = {}
+        existed = os.path.exists(target)
+        if existed:
+            import yaml
+            with open(target, encoding="utf-8") as f:
+                try:
+                    cur = yaml.safe_load(f) or {}
+                except Exception:
+                    print("swapback: error: %s is not plain YAML; edit it by hand, leaving the file untouched"
+                          % target, file=sys.stderr)
+                    return 2
+            if not isinstance(cur, dict):
+                print("swapback: error: %s is not a YAML mapping; leaving the file untouched" % target,
+                      file=sys.stderr)
+                return 2
+            _backup_copy(target)
+        model = cur.get("model") if isinstance(cur.get("model"), dict) else {}
+        model.setdefault("default", "your-model")
+        model["provider"] = "custom"
+        model["base_url"] = "http://127.0.0.1:%d/v1" % port
+        cur["model"] = model
+        import yaml
+        _write_0600(target, yaml.safe_dump(cur, sort_keys=False))
+        done[target] = ("merged model.provider/base_url (existing keys kept, .bak copy made; YAML comments are "
+                        "not preserved)" if existed else "written")
+        nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
+               "start the proxy: swapback-proxy",
+               "set model.default in %s to your provider model id, export the provider key for Hermes, "
+               "then restart Hermes" % target]
+    elif harness == "codex":
+        # Muse: [model_providers.swapback] in config.toml (project .codex/
+        # or global ~/.codex/). Codex speaks the Responses API to custom
+        # providers; swapback restores Responses streams. Config-only here.
+        if global_:
+            gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".codex")
+        else:
+            _starter_files(d, upstream, done)
+            gdir = os.path.join(d, ".codex")
+        os.makedirs(gdir, exist_ok=True)
+        target = os.path.join(gdir, "config.toml")
+        block = ('\n[model_providers.swapback]\nname = "swapback"\n'
+                 'base_url = "http://127.0.0.1:%d/v1"\nenv_key = "PROVIDER_API_KEY"\n'
+                 'wire_api = "responses"\nrequires_openai_auth = false\n' % port)
+        if os.path.exists(target):
+            with open(target, encoding="utf-8") as f:
+                raw = f.read()
+            if "[model_providers.swapback]" in raw and not force:
+                done[target] = "exists with a swapback provider (kept; --force to rewrite it)"
+            else:
+                _backup_copy(target)
+                raw = re.sub(r"(?ms)^\[model_providers\.swapback\].*?(?=^\[|\Z)", "", raw).rstrip() + "\n"
+                if not re.search(r"(?m)^model_provider\s*=", raw):
+                    raw = 'model_provider = "swapback"\n' + raw
+                if not re.search(r"(?m)^model\s*=", raw):
+                    raw = 'model = "your-model"\n' + raw
+                _write_0600(target, raw + block)
+                done[target] = "merged provider 'swapback' (existing settings kept, .bak copy made)"
+        else:
+            _write_0600(target, 'model = "your-model"\nmodel_provider = "swapback"\n' + block)
+            done[target] = "written"
+        nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
+               "start the proxy: swapback-proxy",
+               "set model in %s to your provider model id, export PROVIDER_API_KEY, then run: codex" % target,
+               "config-only setup: confirm with `swapback canary` and one real Codex prompt before trusting it"]
+    elif harness == "cursor":
+        # Cursor has no documented config file for its OpenAI base-URL
+        # override (it is a GUI setting, Chat/Agent only, not Tab). Setup
+        # writes the starter files plus exact GUI steps; it never edits
+        # Cursor's own settings storage. Config-only.
+        _starter_files(d, upstream, done)
+        target = os.path.join(d, "CURSOR-SWAPBACK.md")
+        if os.path.exists(target) and not force:
+            done[target] = "exists (kept; --force to overwrite)"
+        else:
+            if os.path.exists(target):
+                _backup_copy(target)
+            _write_0600(target,
+                        "# Cursor + swapback\n\n"
+                        "Cursor's base-URL override is a GUI setting; there is no documented config file\n"
+                        "for it, so swapback does not edit Cursor's settings storage.\n\n"
+                        "1. Start the proxy: `swapback-proxy` (after editing `known.yaml`).\n"
+                        "2. Cursor Settings -> Models -> API Keys: put your provider key in the\n"
+                        "   **OpenAI API Key** field.\n"
+                        "3. Turn on **Override OpenAI Base URL** and enter "
+                        "`http://127.0.0.1:%d/v1`\n"
+                        "   (include `/v1`, no trailing slash, no `/chat/completions`).\n"
+                        "4. **+ Add Custom Model**: your provider model id, and select it.\n"
+                        "5. Send one prompt containing a made-up listed value and confirm the reply\n"
+                        "   restores it; run `swapback canary` for the end-to-end proof.\n\n"
+                        "Limits: the override covers Chat/Agent, not Tab autocomplete, which keeps\n"
+                        "using Cursor's own backend. Turn the override off before switching back to\n"
+                        "Cursor-managed models. This setup is config-only: not yet run end to end\n"
+                        "through the proxy here.\n" % port)
+            done[target] = "written (GUI steps; Cursor settings are not edited)"
+        nxt = ["edit known.yaml (or: swapback known init), then: swapback check-config",
+               "start the proxy: swapback-proxy",
+               "follow the GUI steps in %s" % target]
     else:
         if global_:
             gdir = global_config_dir or os.path.join(os.path.expanduser("~"), ".config", "opencode")
@@ -3175,8 +3291,8 @@ def cli_parser():
             sp.add_argument("--dir", default=".", help="where to write the files (default: the current directory)")
             sp.add_argument("--force", action="store_true", help="overwrite existing files")
         if name == "setup":
-            sp.add_argument("harness", choices=sorted(_SETUP_HARNESSES),
-                            help="the agent harness to configure (only harnesses verified end to end)")
+            sp.add_argument("harness", choices=sorted(_SETUP_HARNESSES + _SETUP_CONFIG_ONLY),
+                            help="the agent harness to configure (codex/cursor are config-only, labelled as such)")
             sp.add_argument("--dir", default=".", help="project directory for the harness config (default: current directory)")
             sp.add_argument("--port", type=int, default=8787, help="the port the proxy will listen on (default 8787)")
             sp.add_argument("--upstream", default=None,
@@ -3221,6 +3337,9 @@ def _main(argv=None):
     if cmd == "setup":                                # needs no config: it writes harness files
         sys.exit(setup_harness(args.harness, d=args.dir, port=args.port, upstream=args.upstream,
                                global_=args.global_, force=args.force))
+    if cmd == "mcp":                                  # stdio server; loads its own config
+        from . import mcp
+        sys.exit(mcp.main())
     if cmd == "known":                                # works without a config; uses its known_file when there is one
         from . import known
         try:

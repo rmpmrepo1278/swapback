@@ -81,8 +81,8 @@ def test_setup_global_refuses_jsonc_with_comments(tmp_path, capsys):
 
 
 def test_setup_unknown_harness(capsys):
-    assert setup_harness("codex", d="/nonexistent") == 2
-    assert "no verified setup" in capsys.readouterr().err
+    assert setup_harness("nope", d="/nonexistent") == 2
+    assert "no setup" in capsys.readouterr().err
 
 
 def test_setup_claude_code_project(tmp_path):
@@ -115,6 +115,59 @@ def test_setup_claude_code_global(tmp_path):
     assert cfg["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8787"
 
 
-def test_setup_codex_still_refused(capsys):
-    assert setup_harness("codex", d="/nonexistent") == 2
-    assert "no verified setup" in capsys.readouterr().err
+def test_setup_hermes_project(tmp_path):
+    import yaml
+    rc = setup_harness("hermes", d=str(tmp_path))
+    assert rc == 0
+    cfg = yaml.safe_load(_read(tmp_path / "config.yaml"))
+    assert cfg["model"]["provider"] == "custom"
+    assert cfg["model"]["base_url"] == "http://127.0.0.1:8787/v1"
+    assert (tmp_path / "swapback.yaml").exists() and (tmp_path / "known.yaml").exists()
+
+
+def test_setup_hermes_merges_existing(tmp_path):
+    import yaml
+    (tmp_path / "config.yaml").write_text("model:\n  default: keep-me\n  provider: openrouter\n"
+                                         "gateway:\n  port: 1\n", encoding="utf-8")
+    rc = setup_harness("hermes", d=str(tmp_path), port=8899)
+    assert rc == 0
+    cfg = yaml.safe_load(_read(tmp_path / "config.yaml"))
+    assert cfg["model"]["default"] == "keep-me"
+    assert cfg["model"]["base_url"] == "http://127.0.0.1:8899/v1"
+    assert cfg["gateway"] == {"port": 1}
+    assert list(tmp_path.glob("config.yaml.bak-*"))
+
+
+def test_setup_codex_project_config_only(tmp_path, capsys):
+    rc = setup_harness("codex", d=str(tmp_path))
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "config-only" in out
+    toml = _read(tmp_path / ".codex" / "config.toml")
+    assert "[model_providers.swapback]" in toml
+    assert 'base_url = "http://127.0.0.1:8787/v1"' in toml
+    assert 'wire_api = "responses"' in toml
+    assert "PROVIDER_API_KEY" in toml and "sk-" not in toml
+
+
+def test_setup_codex_merges_existing(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "config.toml").write_text(
+        'model = "keep-me"\n\n[profiles.x]\nfoo = 1\n', encoding="utf-8")
+    rc = setup_harness("codex", d=str(tmp_path))
+    assert rc == 0
+    toml = _read(tmp_path / ".codex" / "config.toml")
+    assert 'model = "keep-me"' in toml and "[profiles.x]" in toml
+    assert "[model_providers.swapback]" in toml
+    assert list((tmp_path / ".codex").glob("config.toml.bak-*"))
+
+
+def test_setup_cursor_writes_gui_steps_only(tmp_path, capsys):
+    rc = setup_harness("cursor", d=str(tmp_path))
+    assert rc == 0
+    assert "config-only" in capsys.readouterr().out
+    steps = _read(tmp_path / "CURSOR-SWAPBACK.md")
+    assert "Override OpenAI Base URL" in steps
+    assert "http://127.0.0.1:8787/v1" in steps
+    assert "not Tab" in steps
+    assert (tmp_path / "swapback.yaml").exists()
