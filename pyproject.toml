@@ -49,6 +49,7 @@ all = ["newmean-pii>=1.4.0", "langchain>=1.0.0"]
 [project.scripts]
 swapback = "swapback.core:main"
 swapback-proxy = "swapback.proxy:main"
+swapback-mcp = "swapback.mcp:main"
 
 [tool.setuptools]
 packages = ["swapback", "swapback.vendor", "swapback.vendor.gitleaks", "swapback.vendor.presidio"]
