@@ -1,0 +1,29 @@
+# swapback in Docker. Before first start:
+#   mkdir -p config data
+#   cp swapback.example.yaml config/swapback.yaml   # set upstream, listen: 0.0.0.0:8787, allow_remote: true
+#   cp known.example.yaml config/known.yaml         # list the values that must never reach the provider
+#   chmod 600 config/*.yaml
+# Then: docker compose up -d && curl -s http://127.0.0.1:8787/scrubber/health
+services:
+  swapback:
+    image: ghcr.io/rmpmrepo1278/swapback:latest
+    build: .
+    container_name: swapback
+    restart: unless-stopped
+    # Loopback only on the host: the proxy holds your placeholder vault, so
+    # never publish it on a LAN or public interface.
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      SWAPBACK_CONFIG: /config/swapback.yaml
+      SWAPBACK_STATE_DIR: /data
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

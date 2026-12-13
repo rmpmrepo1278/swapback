@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.pytest_cache
+build
+dist
+*.egg-info
+__pycache__
+tests
+docs
+evals
+examples
+known.yaml
+swapback.yaml
+private_terms.yaml
+*.bak*
