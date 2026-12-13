@@ -3,3 +3,7 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/rmpmrepo1278/swapback/security/advisories/new
     about: Please report bypasses and leaks privately, not as a public issue.
+
+  - name: Questions and setups
+    url: https://github.com/rmpmrepo1278/swapback/discussions
+    about: Ask how to wire swapback into your agent, or share a working setup.

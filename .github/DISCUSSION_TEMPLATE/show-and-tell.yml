@@ -1,0 +1,27 @@
+title: "[setup] "
+labels: ["show and tell"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share a working swapback setup. **Fake data only** — never paste real
+        personal values, keys, or your known.yaml.
+  - type: input
+    id: harness
+    attributes:
+      label: Agent / harness and version
+      placeholder: "e.g. Hermes Agent, OpenCode 1.19.6, custom LangChain agent"
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Config shape (redacted), tool policy, and what you verified (canary, selftest, one real prompt).
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: What it does not cover
+      description: Unlisted names, Tab autocomplete, tools you left on placeholders, etc.

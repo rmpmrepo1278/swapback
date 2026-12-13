@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Docker image + compose + GHCR workflow.** Non-root, read-only rootfs, config/vault mounted, published on host loopback only. See `docs/docker.md`.
+- **`swapback setup hermes`** (verified daily by the maintainer) and **config-only `swapback setup codex` / `swapback setup cursor`**, labelled as not yet run end to end in setup output and docs. Cursor setup writes GUI steps; it does not edit Cursor's settings storage.
+- **MCP server** (`swapback mcp` / `swapback-mcp`): stdio JSON-RPC, `swap_text` / `restore_text` / `swap_stats`, same config and vault as the proxy, no new dependencies. See `docs/mcp.md`.
+- **Benchmark** (`evals/benchmark.py`, `docs/benchmark.md`): scrub/restore latency at 1/10/100 KB with leak and byte-exact round-trip checks, naive-replace baseline shown leaking variants.
+- **Recipes** for email, calendar and coding agents (`docs/recipes/`), discussion template, and a maintainer GitHub-settings checklist (`docs/github-settings.md`).
+
 ## [0.8.1] - 2026-12-09
 
 ### Added

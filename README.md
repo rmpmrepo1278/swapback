@@ -46,6 +46,11 @@ provider in `known.yaml` (or build it from a contacts export with `swapback know
 `upstream:` in `swapback.yaml`, run `swapback check-config`, then start `swapback-proxy`. The full steps, including
 OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmrepo1278/swapback/blob/main/docs/guide.md#set-it-up-for-a-real-provider).
 
+Prefer Docker? `docker compose up -d` with the included
+[docker-compose.yml](https://github.com/rmpmrepo1278/swapback/blob/main/docker-compose.yml)
+(image on GHCR, config and vault mounted, published on loopback only).
+See [docs/docker.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/docker.md).
+
 ## Works with
 
 - **[OpenClaw](https://github.com/openclaw/openclaw)**: tested end to end (2026.10.7) with one provider block; its
@@ -70,12 +75,19 @@ OpenRouter and Anthropic base URLs, are in the [guide](https://github.com/rmpmre
   mask it as one. A listed name part is still swapped, but the domain can go upstream. Avoid `@` addresses in Qwen
   prompts.
 - **[Hermes Agent](https://github.com/NousResearch/hermes-agent)**: runs in front of the maintainer's own Hermes agent
-  every day, on real email and calendar traffic. [Hermes page](https://github.com/rmpmrepo1278/swapback/blob/main/docs/agents/hermes.md).
+  every day, on real email and calendar traffic. `swapback setup hermes` writes the `model.provider: custom`
+  config. [Hermes page](https://github.com/rmpmrepo1278/swapback/blob/main/docs/agents/hermes.md).
+- **Codex CLI / Cursor** (config-only): `swapback setup codex` writes the `[model_providers.swapback]`
+  block; `swapback setup cursor` writes the exact GUI steps (Cursor's base-URL override has no documented
+  config file, and covers Chat/Agent, not Tab). Neither has been run end to end here yet — setup output
+  says so; verify with `swapback canary` and one real prompt.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM
   clients). Set the base URL, change nothing else.
 - **Anthropic Messages**: the Anthropic SDK, plain and streamed, including `tool_use`.
 - **LangChain 1.0+**: thin reversible `SwapbackMiddleware` (`pip install 'swapback[langchain]'`) that swaps PII on the wire and restores replies and allowed tool calls. [Guide](https://github.com/rmpmrepo1278/swapback/blob/main/docs/langchain.md).
 - Tool-policy recipes for Claude Code and Codex CLI: [framework recipes](https://github.com/rmpmrepo1278/swapback/blob/main/docs/guide.md#framework-recipes).
+- **MCP server**: `swapback mcp` exposes `swap_text` / `restore_text` / `swap_stats` over stdio for MCP
+  clients, same config and vault as the proxy. [docs/mcp.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/mcp.md).
 
 ## How it works
 
@@ -109,6 +121,10 @@ about 12 s).
 | What it does not catch, and security notes | [docs/limits.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/limits.md) |
 | Leak test, performance, detection score | [docs/testing.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/testing.md) |
 | LangChain 1.0+ reversible PII middleware & proxy setup | [docs/langchain.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/langchain.md) |
+| Docker / GHCR image | [docs/docker.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/docker.md) |
+| MCP server (swap/restore tools) | [docs/mcp.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/mcp.md) |
+| Benchmark: latency, leak check, reproducible script | [docs/benchmark.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/benchmark.md) |
+| Recipes: email, calendar, coding agents | [docs/recipes/](https://github.com/rmpmrepo1278/swapback/tree/main/docs/recipes) |
 | Comparison with PasteGuard, Maskit, Veil, piighost and Kiji, plus Presidio, LLM Guard, Skyflow and Nightfall | [docs/comparison.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/comparison.md) |
 | Changes per release | [CHANGELOG.md](https://github.com/rmpmrepo1278/swapback/blob/main/CHANGELOG.md) |
 | Reporting a vulnerability | [SECURITY.md](https://github.com/rmpmrepo1278/swapback/blob/main/SECURITY.md) |
