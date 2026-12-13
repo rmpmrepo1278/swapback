@@ -1222,6 +1222,29 @@ def in_fs_path(text, s, e):
     return tok.count("/") >= 2                         # a/b/c relative path; "Jane/Ozzie" stays a name pair
 
 
+def _is_fs_path_fragment(text, s, e):
+    """True when a detector span is just a piece of an absolute filesystem path (a lone leading slash, or a
+    /dir/file suffix). ML detectors sometimes label those PROFILE; swapping them eats the slashes that make
+    in_fs_path() recognise the folder-name segment, so the egress check then blocks the whole request
+    (2026-12-13: search_files error naming /home/<user>/.../config.yaml). A lone slash carries no PII, and
+    a path suffix inside an absolute-path token is a file location, not a profile. URLs (://, @, domain
+    head) are not fragments."""
+    v = text[s:e]
+    if not v or any(c in _PATH_STOP for c in v) or "://" in v or "@" in v:
+        return False
+    a, b, n = s, e, len(text)
+    while a > 0 and text[a - 1] not in _PATH_STOP:
+        a -= 1
+    while b < n and text[b] not in _PATH_STOP:
+        b += 1
+    tok = text[a:b]
+    if "://" in tok or "@" in tok or tok.lower().startswith("www.") or _DOMAIN_HEAD.match(tok):
+        return False
+    if v == "/":
+        return tok.startswith("/") and tok.count("/") >= 2
+    return v.startswith("/") and tok.startswith(("/", "~/", "./", "../"))
+
+
 class Scrubber:
     def __init__(self, cfg=None, known=None, vault_path=None, private=None, extra_detectors=None):
         """known: [(value, TYPE)] to use instead of cfg known_file; private: rules from build_private_terms() to use
@@ -1619,6 +1642,8 @@ class Scrubber:
                     if ph_ranges and any(s < pe and e > ps for ps, pe in ph_ranges):
                         continue
                     if t == "PERSON" and in_fs_path(text, s, e):
+                        continue
+                    if t == "PROFILE" and _is_fs_path_fragment(text, s, e):
                         continue
                     sp.append((s, e, t, 2, v, None))
         sp = _listed_first(sp)

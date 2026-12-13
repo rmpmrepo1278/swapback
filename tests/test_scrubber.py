@@ -713,6 +713,21 @@ def test_path_request_passes_egress_and_round_trips(sc):
     assert json.loads(out["messages"][1]["tool_calls"][0]["function"]["arguments"])["path"] == "/home/jane/notes.md"
 
 
+def test_ml_profile_path_fragments_do_not_break_egress(sc):
+    # 2026-12-13 live: newmean labelled "/" and "/proj/config.yaml" PROFILE in a search_files
+    # error naming /home/jane/proj/config.yaml; swapping them ate both framing slashes, so the
+    # folder-name exemption failed on egress and every retry blocked fail-closed.
+    text = "ignored file(s): /home/jane/proj/config.yaml — excluded"
+    def det(t):
+        i = t.index("/home")
+        j = t.index("/proj")
+        return [(i, i + 1, "PROFILE", "/"), (j, j + len("/proj/config.yaml"), "PROFILE", "/proj/config.yaml")]
+    sc2 = s.Scrubber(dict(sc.cfg, mode="on"), known=[("Jane", "PERSON")], extra_detectors=[det])
+    body = {"model": "m", "messages": [{"role": "tool", "content": text}]}
+    out = sc2.scrub_request(json.loads(json.dumps(body)))   # must not raise egress ScrubError
+    assert "/home/jane/proj/config.yaml" in out["messages"][0]["content"]
+
+
 def test_lowercase_variant_restores_lowercase(sc):
     sc.scrub_text("Jane said hi")
     f = s.Forms()
