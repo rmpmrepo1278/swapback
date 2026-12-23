@@ -78,7 +78,8 @@ See [docs/docker.md](https://github.com/rmpmrepo1278/swapback/blob/main/docs/doc
   every day, on real email and calendar traffic. `swapback setup hermes` writes the `model.provider: custom`
   config. [Hermes page](https://github.com/rmpmrepo1278/swapback/blob/main/docs/agents/hermes.md).
 - **Codex CLI / Cursor** (config-only): `swapback setup codex` writes the `[model_providers.swapback]`
-  block; `swapback setup cursor` writes the exact GUI steps (Cursor's base-URL override has no documented
+  block; `swapback scrub-text notes.txt --out notes.scrubbed.txt  # plain-text file scrub, fail-closed
+swapback setup cursor` writes the exact GUI steps (Cursor's base-URL override has no documented
   config file, and covers Chat/Agent, not Tab). Neither has been run end to end here yet — setup output
   says so; verify with `swapback canary` and one real prompt.
 - **Any OpenAI-compatible client**: OpenAI Chat Completions and Responses (the official SDKs, OpenRouter, LiteLLM
