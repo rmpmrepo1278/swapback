@@ -40,3 +40,21 @@ Reading it honestly:
   by the holdout eval: `python evals/run_holdout.py`, summarized in
   [testing.md](testing.md). Latency without the leak numbers would be
   marketing; run both.
+
+## Capability comparison (not a speed race)
+
+No competitor latency numbers are quoted here: we have not run Presidio or
+LLM Guard on this machine, and vendor numbers on other hardware would not
+be comparable. Capability shape, from their public docs (Dec 2026):
+
+| | swapback | Microsoft Presidio | LLM Guard |
+|---|---|---|---|
+| Primary shape | local LLM proxy + CLI | detection/anonymization SDK | LLM app scanners library |
+| Listed-value swap + restore | yes, core design | anonymize operators, restore is your code | Anonymize/Deanonymize scanners |
+| Fail-closed egress re-check | yes | no (library, no egress) | no |
+| Tool-call placeholder policy | yes | no | no |
+| Detection breadth | list + patterns + optional local NER | broad recognizers, images, structured data | many scanners beyond PII |
+| File scrubbing | `swapback scrub-text` (plain text) | SDK on text/images | scanner API |
+
+Pick Presidio for broad detection inside your own pipeline. Pick swapback
+when named values must never reach a model API and replies must restore.

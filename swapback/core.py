@@ -3023,6 +3023,10 @@ _COMMANDS = (
     ("scrub-file", "scrub one request JSON locally and print counts and time",
      "Scrub one OpenAI-style request JSON file locally (nothing is sent anywhere) and print the counts per type and "
      "the time it took. Never prints a value."),
+    ("scrub-text", "scrub a plain-text file or stdin, write scrubbed text out",
+     "Scrub plain text (a log, ticket, notes file) locally: listed values and pattern hits become placeholders. "
+     "Reads FILE or stdin with -, writes to stdout or --out FILE. Fail-closed: if the egress re-check still finds "
+     "a listed value, nothing is written and exit code is 2. Counts go to stderr as JSON, never values."),
 )
 
 
@@ -3310,6 +3314,11 @@ def cli_parser():
         sp = sub.add_parser(name, help=short, description=desc)
         if name == "scrub-file":
             sp.add_argument("file", metavar="IN.json", help="an OpenAI-style request body (JSON)")
+        if name == "scrub-text":
+            sp.add_argument("file", nargs="?", default="-", metavar="IN.txt",
+                            help="plain-text file to scrub (default: stdin)")
+            sp.add_argument("--out", default=None, metavar="OUT.txt",
+                            help="write scrubbed text here instead of stdout")
         if name == "selftest":
             sp.add_argument("--json", action="store_true", help="print the numbers as one JSON object")
         if name == "init":
@@ -3438,6 +3447,24 @@ def _run_cmd(cmd, cfg, args):
             body = json.load(f)
         s.scrub_request(body, counts)
         print(json.dumps({"counts": counts, "ms": round((time.perf_counter() - t0) * 1000, 2)}))
+    elif cmd == "scrub-text":
+        s = Scrubber(cfg)
+        counts = {}
+        t0 = time.perf_counter()
+        text = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+        out = s.scrub_text(text, counts)
+        left = s.leftover_known(out)
+        if left:
+            print("swapback: scrub-text blocked: %d known value(s) left after scrub; nothing written" % left,
+                  file=sys.stderr)
+            sys.exit(2)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as f:
+                f.write(out)
+        else:
+            sys.stdout.write(out)
+        print(json.dumps({"counts": counts, "ms": round((time.perf_counter() - t0) * 1000, 2)}),
+              file=sys.stderr)
     elif cmd == "health":
         h = health(cfg)
         print(json.dumps(h))
